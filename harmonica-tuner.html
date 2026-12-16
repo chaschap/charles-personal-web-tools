@@ -1,0 +1,707 @@
+<!-- harmonica-tuner.html — v2 — 2026-12-14 — fixed octave/interval lock in pitch detection; large offsets now show as semitones instead of raw cents -->
+<!--
+  Personal practice tool: pick a harmonica key, tap a hole/breath-direction
+  to set it as your target note, then play into the microphone. It works
+  like a chromatic tuner — showing the note it hears and how many cents
+  sharp or flat you are — but it also knows the actual harmonica layout
+  (which hole+direction should produce which note in any key) and the
+  standard bend chart for each key, so if the target hole can be bent,
+  it shows you how far down you've bent it, step by step, rather than
+  just telling you that you're "flat."
+
+  Runs entirely in the browser: no account, no server, nothing installed.
+  Works on desktop Chrome/Edge/Firefox and on phone browsers (iOS Safari
+  included) since it's just a web page using the standard Web Audio API
+  for the microphone and pitch detection.
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Harmonica Tuner &amp; Bend Trainer</title>
+<style>
+  :root {
+    --bg: #1b1e24;
+    --panel: #242832;
+    --panel-light: #2d323e;
+    --border: #3a4050;
+    --text: #e8eaf0;
+    --text-soft: #9aa2b4;
+    --accent: #4fc3a1;
+    --accent-dark: #3a9d80;
+    --warn: #e07a5f;
+    --warn-dark: #c4604a;
+    --blow: #5b9bd5;
+    --draw: #e0a95f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 16px;
+    max-width: 760px;
+    margin: 0 auto;
+    font-size: 17px;
+  }
+  h1 {
+    font-size: 1.15em;
+    margin: 4px 0 2px;
+  }
+  .sub {
+    color: var(--text-soft);
+    font-size: 0.85em;
+    margin-bottom: 14px;
+    line-height: 1.4;
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .key-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+  }
+  .key-row label {
+    font-size: 0.95em;
+    color: var(--text-soft);
+  }
+  select {
+    font-size: 1.1em;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+  }
+  button {
+    font-size: 1em;
+    padding: 12px 20px;
+    border-radius: 10px;
+    border: none;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .btn-listen {
+    background: var(--accent);
+    color: #0c1210;
+    font-size: 1.15em;
+    padding: 16px 30px;
+  }
+  .btn-listen.active {
+    background: var(--warn);
+    color: #fff;
+  }
+  .holes-grid {
+    display: grid;
+    grid-template-columns: repeat(10, 1fr);
+    gap: 6px;
+    margin-top: 14px;
+  }
+  .hole-col {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .hole-num {
+    text-align: center;
+    font-size: 0.8em;
+    color: var(--text-soft);
+    margin-bottom: 2px;
+  }
+  .hole-btn {
+    padding: 8px 2px;
+    font-size: 0.82em;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--panel-light);
+    color: var(--text);
+    cursor: pointer;
+    text-align: center;
+    line-height: 1.25;
+  }
+  .hole-btn.blow { border-top: 3px solid var(--blow); }
+  .hole-btn.draw { border-top: 3px solid var(--draw); }
+  .hole-btn.selected {
+    background: var(--accent);
+    color: #0c1210;
+    font-weight: 700;
+  }
+  .hole-btn .bend-mark {
+    display: block;
+    font-size: 0.78em;
+    opacity: 0.75;
+  }
+  .legend {
+    display: flex;
+    gap: 18px;
+    font-size: 0.8em;
+    color: var(--text-soft);
+    margin-top: 8px;
+  }
+  .legend span::before {
+    content: "■ ";
+  }
+  .legend .blow-leg::before { color: var(--blow); }
+  .legend .draw-leg::before { color: var(--draw); }
+
+  .target-line {
+    font-size: 1.1em;
+    margin: 4px 0 14px;
+    color: var(--text-soft);
+  }
+  .target-line strong { color: var(--text); }
+
+  .meter-panel {
+    text-align: center;
+  }
+  .heard-note {
+    font-size: 2.6em;
+    font-weight: 700;
+    margin: 4px 0;
+  }
+  .heard-note.flat { color: var(--draw); }
+  .heard-note.sharp { color: var(--blow); }
+  .heard-note.in-tune { color: var(--accent); }
+  .heard-note.silent { color: var(--text-soft); }
+  .cents-label {
+    font-size: 1em;
+    color: var(--text-soft);
+    margin-bottom: 10px;
+  }
+  .meter-track {
+    position: relative;
+    height: 14px;
+    background: var(--panel-light);
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    margin: 10px 0 4px;
+    overflow: hidden;
+  }
+  .meter-center-line {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--border);
+  }
+  .meter-fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 6px;
+    border-radius: 3px;
+    background: var(--text-soft);
+    transition: left 0.05s linear, background 0.1s linear;
+  }
+  .meter-fill.in-tune { background: var(--accent); }
+  .meter-fill.close { background: #c9c04f; }
+  .meter-scale {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.72em;
+    color: var(--text-soft);
+  }
+
+  .bend-panel {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px dashed var(--border);
+  }
+  .bend-title {
+    font-size: 0.95em;
+    color: var(--text-soft);
+    margin-bottom: 10px;
+  }
+  .bend-steps {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .bend-step {
+    flex: 1;
+    min-width: 70px;
+    padding: 10px 6px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--panel-light);
+    text-align: center;
+    font-size: 0.85em;
+  }
+  .bend-step .note-label { font-weight: 700; font-size: 1.1em; }
+  .bend-step .step-label { color: var(--text-soft); font-size: 0.8em; }
+  .bend-step.current {
+    background: var(--accent);
+    color: #0c1210;
+  }
+  .bend-step.current .step-label { color: #0c1210; opacity: 0.75; }
+  .no-bend-note {
+    color: var(--text-soft);
+    font-size: 0.85em;
+    font-style: italic;
+  }
+  .unsupported {
+    background: var(--warn-dark);
+    color: #fff;
+    padding: 14px 18px;
+    border-radius: 10px;
+    margin-bottom: 18px;
+  }
+  .status-line {
+    text-align: center;
+    color: var(--text-soft);
+    font-size: 0.9em;
+    margin-top: 8px;
+  }
+</style>
+</head>
+<body>
+
+  <h1>Harmonica Tuner &amp; Bend Trainer</h1>
+  <p class="sub">
+    Pick your harmonica's key, tap the hole and breath direction you want to
+    practice, then tap Listen and play that hole. It'll tell you the note
+    it hears and how far sharp or flat you are — and if that hole can be
+    bent, it'll show you exactly how deep into the bend you've gone.
+  </p>
+
+  <div id="unsupportedBanner" class="unsupported" style="display:none;">
+    This browser doesn't support microphone-based pitch detection (Web
+    Audio API). Please try Chrome, Edge, or Safari on your phone or
+    desktop instead.
+  </div>
+
+  <div class="panel">
+    <div class="key-row">
+      <label for="keySelect">Harmonica key:</label>
+      <select id="keySelect"></select>
+      <button class="btn-listen" id="listenBtn">🎤 Listen</button>
+    </div>
+
+    <div class="holes-grid" id="holesGrid"></div>
+    <div class="legend">
+      <span class="blow-leg">Blow</span>
+      <span class="draw-leg">Draw</span>
+    </div>
+  </div>
+
+  <div class="panel meter-panel">
+    <div class="target-line" id="targetLine">Tap a hole above to set your target note.</div>
+
+    <div class="heard-note silent" id="heardNote">—</div>
+    <div class="cents-label" id="centsLabel">Not listening yet</div>
+
+    <div class="meter-track">
+      <div class="meter-center-line"></div>
+      <div class="meter-fill" id="meterFill" style="left:50%;"></div>
+    </div>
+    <div class="meter-scale">
+      <span>-50¢ flat</span>
+      <span>in tune</span>
+      <span>+50¢ sharp</span>
+    </div>
+
+    <div class="bend-panel" id="bendPanel" style="display:none;">
+      <div class="bend-title" id="bendTitle">Bend range for this hole</div>
+      <div class="bend-steps" id="bendSteps"></div>
+    </div>
+
+    <div class="status-line" id="statusLine"></div>
+  </div>
+
+<script>
+(function () {
+  // ---- note / frequency utilities ----
+  const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+  function midiToFreq(midi) {
+    return 440 * Math.pow(2, (midi - 69) / 12);
+  }
+  function freqToMidiFloat(freq) {
+    return 69 + 12 * Math.log2(freq / 440);
+  }
+  function noteName(midi) {
+    const n = Math.round(midi);
+    const name = NOTE_NAMES[((n % 12) + 12) % 12];
+    const octave = Math.floor(n / 12) - 1;
+    return name + octave;
+  }
+
+  // ---- harmonica layout (key of C reference, Richter tuning) ----
+  // Each hole: [blowMidi, drawMidi]
+  const BASE_LAYOUT = [
+    [60, 62], // hole 1: C4 blow, D4 draw
+    [64, 67], // hole 2: E4 blow, G4 draw
+    [67, 71], // hole 3: G4 blow, B4 draw
+    [72, 74], // hole 4: C5 blow, D5 draw
+    [76, 77], // hole 5: E5 blow, F5 draw
+    [79, 81], // hole 6: G5 blow, A5 draw
+    [84, 83], // hole 7: C6 blow, B5 draw
+    [88, 86], // hole 8: E6 blow, D6 draw
+    [91, 89], // hole 9: G6 blow, F6 draw
+    [96, 93]  // hole 10: C7 blow, A6 draw
+  ];
+  // Standard bend chart (semitone steps available below the natural note).
+  // Keyed as "hole-direction" (direction: 0 = blow, 1 = draw), in the
+  // key of C; each entry is the number of semitone steps available.
+  // This is the commonly taught reference chart -- actual reach can vary
+  // a little by player and harp, but it's a solid guide to learn against.
+  const BEND_STEPS = {
+    '1-1': 1, // hole 1 draw: 1 semitone
+    '2-1': 2, // hole 2 draw: 2 semitones
+    '3-1': 3, // hole 3 draw: 3 semitones
+    '4-1': 1, // hole 4 draw: 1 semitone
+    '6-1': 1, // hole 6 draw: 1 semitone
+    '8-0': 1, // hole 8 blow: 1 semitone
+    '9-0': 1, // hole 9 blow: 1 semitone
+    '10-0': 2 // hole 10 blow: 2 semitones
+  };
+
+  const KEYS = [
+    { label: 'C', shift: 0 },
+    { label: 'C#/Db', shift: 1 },
+    { label: 'D', shift: 2 },
+    { label: 'D#/Eb', shift: 3 },
+    { label: 'E', shift: 4 },
+    { label: 'F', shift: 5 },
+    { label: 'F#/Gb', shift: 6 },
+    { label: 'G', shift: 7 },
+    { label: 'G#/Ab', shift: 8 },
+    { label: 'A', shift: 9 },
+    { label: 'A#/Bb', shift: 10 },
+    { label: 'B', shift: 11 }
+  ];
+
+  const keySelect = document.getElementById('keySelect');
+  KEYS.forEach((k, i) => {
+    const opt = document.createElement('option');
+    opt.value = i;
+    opt.textContent = k.label + ' harmonica';
+    if (k.label === 'C') opt.selected = true;
+    keySelect.appendChild(opt);
+  });
+
+  let currentShift = 0;
+  let target = null; // { hole, dir, midi, bendSteps }
+
+  function layoutFor(shift) {
+    return BASE_LAYOUT.map(pair => [pair[0] + shift, pair[1] + shift]);
+  }
+
+  const holesGrid = document.getElementById('holesGrid');
+  const targetLine = document.getElementById('targetLine');
+  const bendPanel = document.getElementById('bendPanel');
+  const bendTitle = document.getElementById('bendTitle');
+  const bendSteps = document.getElementById('bendSteps');
+
+  function renderHoles() {
+    const layout = layoutFor(currentShift);
+    holesGrid.innerHTML = '';
+    for (let h = 1; h <= 10; h++) {
+      const col = document.createElement('div');
+      col.className = 'hole-col';
+
+      const num = document.createElement('div');
+      num.className = 'hole-num';
+      num.textContent = h;
+      col.appendChild(num);
+
+      const blowMidi = layout[h - 1][0];
+      const drawMidi = layout[h - 1][1];
+
+      const blowBtn = document.createElement('div');
+      blowBtn.className = 'hole-btn blow';
+      blowBtn.dataset.hole = h;
+      blowBtn.dataset.dir = '0';
+      const blowBend = BEND_STEPS[h + '-0'];
+      blowBtn.innerHTML = noteName(blowMidi) + (blowBend ? '<span class="bend-mark">bend ' + blowBend + '</span>' : '');
+      col.appendChild(blowBtn);
+
+      const drawBtn = document.createElement('div');
+      drawBtn.className = 'hole-btn draw';
+      drawBtn.dataset.hole = h;
+      drawBtn.dataset.dir = '1';
+      const drawBend = BEND_STEPS[h + '-1'];
+      drawBtn.innerHTML = noteName(drawMidi) + (drawBend ? '<span class="bend-mark">bend ' + drawBend + '</span>' : '');
+      col.appendChild(drawBtn);
+
+      holesGrid.appendChild(col);
+    }
+
+    holesGrid.querySelectorAll('.hole-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const hole = parseInt(btn.dataset.hole, 10);
+        const dir = parseInt(btn.dataset.dir, 10);
+        selectTarget(hole, dir);
+      });
+    });
+  }
+
+  function selectTarget(hole, dir) {
+    const layout = layoutFor(currentShift);
+    const midi = layout[hole - 1][dir];
+    const steps = BEND_STEPS[hole + '-' + dir] || 0;
+    target = { hole, dir, midi, bendSteps: steps };
+
+    holesGrid.querySelectorAll('.hole-btn').forEach(btn => {
+      const isSel = parseInt(btn.dataset.hole, 10) === hole && parseInt(btn.dataset.dir, 10) === dir;
+      btn.classList.toggle('selected', isSel);
+    });
+
+    const dirLabel = dir === 0 ? 'Blow' : 'Draw';
+    targetLine.innerHTML = 'Target: Hole <strong>' + hole + '</strong> ' + dirLabel +
+      ' — <strong>' + noteName(midi) + '</strong> (' + midiToFreq(midi).toFixed(1) + ' Hz)';
+
+    if (steps > 0) {
+      bendPanel.style.display = 'block';
+      bendTitle.textContent = 'This hole bends down ' + steps + (steps === 1 ? ' step' : ' steps') + ' — here\'s the range:';
+      renderBendSteps();
+    } else {
+      bendPanel.style.display = 'none';
+    }
+  }
+
+  function renderBendSteps() {
+    bendSteps.innerHTML = '';
+    const natural = document.createElement('div');
+    natural.className = 'bend-step';
+    natural.dataset.stepMidi = target.midi;
+    natural.innerHTML = '<div class="note-label">' + noteName(target.midi) + '</div><div class="step-label">natural</div>';
+    bendSteps.appendChild(natural);
+    for (let s = 1; s <= target.bendSteps; s++) {
+      const m = target.midi - s;
+      const el = document.createElement('div');
+      el.className = 'bend-step';
+      el.dataset.stepMidi = m;
+      el.innerHTML = '<div class="note-label">' + noteName(m) + '</div><div class="step-label">' +
+        (s === 1 ? 'half step down' : s + ' steps down') + '</div>';
+      bendSteps.appendChild(el);
+    }
+  }
+
+  keySelect.addEventListener('change', () => {
+    currentShift = KEYS[parseInt(keySelect.value, 10)].shift;
+    target = null;
+    targetLine.textContent = 'Tap a hole above to set your target note.';
+    bendPanel.style.display = 'none';
+    renderHoles();
+  });
+
+  renderHoles();
+
+  // ---- pitch detection ----
+  const listenBtn = document.getElementById('listenBtn');
+  const heardNote = document.getElementById('heardNote');
+  const centsLabel = document.getElementById('centsLabel');
+  const meterFill = document.getElementById('meterFill');
+  const statusLine = document.getElementById('statusLine');
+
+  const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+  let audioCtx = null;
+  let analyser = null;
+  let micStream = null;
+  let rafId = null;
+  let buf = null;
+
+  if (!AudioContextCtor || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    document.getElementById('unsupportedBanner').style.display = 'block';
+    listenBtn.disabled = true;
+  }
+
+  listenBtn.addEventListener('click', async () => {
+    if (audioCtx) {
+      stopListening();
+      return;
+    }
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    } catch (e) {
+      statusLine.textContent = 'Microphone access was denied or unavailable.';
+      return;
+    }
+    audioCtx = new AudioContextCtor();
+    const source = audioCtx.createMediaStreamSource(micStream);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 4096;
+    buf = new Float32Array(analyser.fftSize);
+    source.connect(analyser);
+
+    listenBtn.textContent = '⏹ Stop';
+    listenBtn.classList.add('active');
+    statusLine.textContent = 'Listening...';
+    loop();
+  });
+
+  function stopListening() {
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = null;
+    if (micStream) micStream.getTracks().forEach(t => t.stop());
+    if (audioCtx) audioCtx.close();
+    audioCtx = null;
+    analyser = null;
+    micStream = null;
+    listenBtn.textContent = '🎤 Listen';
+    listenBtn.classList.remove('active');
+    statusLine.textContent = '';
+    heardNote.textContent = '—';
+    heardNote.className = 'heard-note silent';
+    centsLabel.textContent = 'Not listening';
+    meterFill.style.left = '50%';
+    meterFill.className = 'meter-fill';
+    clearBendHighlight();
+  }
+
+  // Autocorrelation-based pitch detector (ACF2+ style): finds the
+  // fundamental period in the time-domain signal, with a quiet-signal
+  // gate so breath noise / silence doesn't get reported as a note.
+  function detectPitch(buffer, sampleRate) {
+    const SIZE = buffer.length;
+    let rms = 0;
+    for (let i = 0; i < SIZE; i++) rms += buffer[i] * buffer[i];
+    rms = Math.sqrt(rms / SIZE);
+    if (rms < 0.01) return -1; // too quiet
+
+    let r1 = 0, r2 = SIZE - 1;
+    const thres = 0.2;
+    for (let i = 0; i < SIZE / 2; i++) { if (Math.abs(buffer[i]) < thres) { r1 = i; break; } }
+    for (let i = 1; i < SIZE / 2; i++) { if (Math.abs(buffer[SIZE - i]) < thres) { r2 = SIZE - i; break; } }
+
+    const trimmed = buffer.slice(r1, r2);
+    const n = trimmed.length;
+    const c = new Array(n).fill(0);
+    for (let lag = 0; lag < n; lag++) {
+      for (let i = 0; i < n - lag; i++) {
+        c[lag] += trimmed[i] * trimmed[i + lag];
+      }
+    }
+    let d = 0;
+    while (d < n - 1 && c[d] > c[d + 1]) d++;
+
+    // Only search lags corresponding to a plausible musical pitch
+    // (roughly 55 Hz - 2000 Hz), so a long, low-frequency lag can't
+    // out-score the real fundamental.
+    const minLag = Math.max(d, Math.floor(sampleRate / 2000));
+    const maxLag = Math.min(n - 1, Math.ceil(sampleRate / 55));
+
+    let maxVal = -1, maxPos = -1;
+    for (let i = minLag; i <= maxLag; i++) {
+      if (c[i] > maxVal) { maxVal = c[i]; maxPos = i; }
+    }
+    if (maxPos <= 0) return -1;
+
+    // Harmonica (and most reed/wind) tones are harmonic-rich, so a
+    // peak at a longer lag (lower frequency - often an octave or a
+    // fourth/fifth down) can score higher than the true fundamental's
+    // peak. Correct for that by walking back to the FIRST earlier
+    // peak that's still nearly as strong - i.e. prefer the shortest
+    // period that's clearly a real match, not whichever lag happens
+    // to score highest overall.
+    const strongEnough = maxVal * 0.9;
+    let T0 = maxPos;
+    for (let i = minLag; i < maxPos; i++) {
+      if (c[i] >= strongEnough && c[i] >= c[i - 1] && c[i] >= (c[i + 1] || 0)) {
+        T0 = i;
+        break;
+      }
+    }
+    if (T0 <= 0) return -1;
+
+    // parabolic interpolation around the peak for sub-sample precision
+    const x1 = c[T0 - 1] || c[T0];
+    const x2 = c[T0];
+    const x3 = c[T0 + 1] || c[T0];
+    const a = (x1 + x3 - 2 * x2) / 2;
+    const b = (x3 - x1) / 2;
+    if (a) T0 = T0 - b / (2 * a);
+
+    if (T0 <= 0) return -1;
+    return sampleRate / T0;
+  }
+
+  function clearBendHighlight() {
+    document.querySelectorAll('.bend-step').forEach(el => el.classList.remove('current'));
+  }
+
+  function loop() {
+    rafId = requestAnimationFrame(loop);
+    if (!analyser) return;
+    analyser.getFloatTimeDomainData(buf);
+    const freq = detectPitch(buf, audioCtx.sampleRate);
+
+    if (freq < 0 || freq < 60 || freq > 3000) {
+      heardNote.textContent = '—';
+      heardNote.className = 'heard-note silent';
+      centsLabel.textContent = 'Play a note...';
+      meterFill.style.left = '50%';
+      meterFill.className = 'meter-fill';
+      clearBendHighlight();
+      return;
+    }
+
+    const midiFloat = freqToMidiFloat(freq);
+    const nearestMidi = Math.round(midiFloat);
+    const centsFromNearest = (midiFloat - nearestMidi) * 100;
+
+    heardNote.textContent = noteName(nearestMidi);
+
+    if (target) {
+      const centsFromTarget = (midiFloat - target.midi) * 100;
+      const clamped = Math.max(-50, Math.min(50, centsFromTarget));
+      const pct = 50 + clamped;
+      meterFill.style.left = pct + '%';
+
+      const absC = Math.abs(centsFromTarget);
+      if (absC < 8) {
+        heardNote.className = 'heard-note in-tune';
+        meterFill.className = 'meter-fill in-tune';
+        centsLabel.textContent = 'In tune!';
+      } else if (absC < 25) {
+        meterFill.className = 'meter-fill close';
+        heardNote.className = centsFromTarget < 0 ? 'heard-note flat' : 'heard-note sharp';
+        centsLabel.textContent = (centsFromTarget < 0 ? Math.round(absC) + '¢ flat' : Math.round(absC) + '¢ sharp');
+      } else if (absC < 60) {
+        meterFill.className = 'meter-fill';
+        heardNote.className = centsFromTarget < 0 ? 'heard-note flat' : 'heard-note sharp';
+        centsLabel.textContent = (centsFromTarget < 0 ? Math.round(absC) + '¢ flat' : Math.round(absC) + '¢ sharp');
+      } else {
+        // More than ~60 cents off means you're not even close to the
+        // target note anymore - show it as whole semitones instead of
+        // a big, confusing cents number.
+        meterFill.className = 'meter-fill';
+        heardNote.className = centsFromTarget < 0 ? 'heard-note flat' : 'heard-note sharp';
+        const semis = Math.round(absC / 100);
+        centsLabel.textContent = semis + (semis === 1 ? ' semitone ' : ' semitones ') +
+          (centsFromTarget < 0 ? 'flat' : 'sharp') + ' - that\'s a different note';
+      }
+
+      // bend highlight: find which step (natural or Nth bend) is closest
+      if (target.bendSteps > 0) {
+        let closest = null, closestDist = Infinity;
+        document.querySelectorAll('.bend-step').forEach(el => {
+          const m = parseFloat(el.dataset.stepMidi);
+          const dist = Math.abs(midiFloat - m);
+          if (dist < closestDist) { closestDist = dist; closest = el; }
+        });
+        document.querySelectorAll('.bend-step').forEach(el => el.classList.remove('current'));
+        if (closest && closestDist < 0.6) closest.classList.add('current');
+      }
+    } else {
+      heardNote.className = 'heard-note';
+      centsLabel.textContent = (centsFromNearest < 0 ? Math.round(Math.abs(centsFromNearest)) + '¢ flat of ' + noteName(nearestMidi) : Math.round(centsFromNearest) + '¢ sharp of ' + noteName(nearestMidi));
+      meterFill.style.left = (50 + Math.max(-50, Math.min(50, centsFromNearest))) + '%';
+      meterFill.className = 'meter-fill';
+    }
+  }
+})();
+</script>
+
+</body>
+</html>

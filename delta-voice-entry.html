@@ -1,0 +1,732 @@
+<!-- delta-voice-entry.html — v8 — 2026-12-08 -->
+<!--
+  One-off personal tool: voice-dictate Delta Phenomenon turning-point rows
+  (Point, Date) instead of typing them by hand while reading them off
+  another program. Chrome only (desktop or Android) — uses the browser's
+  built-in Web Speech API, no server, no account, nothing to install.
+
+  v2: dropped the Deviation Start/End fields — this data set only ever has
+  a point number and a date. Also switched the spoken cue word from "point"
+  to "number", because Chrome's speech recognizer tends to hear "point"
+  right before a number as the decimal-point punctuation mark (e.g. "point
+  five" transcribes as ".5" with no literal word "point" in it at all),
+  which meant the splitter never found it and dumped everything into Date.
+  "Number" doesn't have that collision.
+
+  v3: switched recognition to continuous mode. Chrome's default (non-
+  continuous) mode cuts off listening the moment it detects even a short
+  gap in speech, which was ending the recording mid-row if there was any
+  hesitation between the number and the date. Continuous mode keeps the
+  mic open and accumulates everything said, pauses included, until the
+  Listen button is tapped a second time to stop it (or Chrome's own much
+  longer "nobody's said anything for a while" timeout kicks in). Also
+  shows a live, unfinished preview of what it's hearing while listening,
+  so you have some feedback before the row is finalized.
+
+  v4: fixed Edit — it used to pull the row out of the list, and then "Add
+  Row" tacked the corrected version onto the END of the list instead of
+  putting it back where it came from. Now editing a row updates it in
+  place, so its position in the list doesn't move. The Add Row button
+  also now reads "Save Change" (with a Cancel option) while you're mid-
+  edit, so it's clear you're updating an existing row rather than adding
+  a new one.
+
+  v5: shrank the title/instructions text up top and the entries table
+  further down, so a long session (a year or two of rows) doesn't turn
+  into a huge scroll just to check something near the bottom. The actual
+  working area — Listen button, transcript preview, Point/Date boxes —
+  is untouched and stays big and legible.
+
+  v6: moved the Add Row / Save Change / Cancel Edit buttons up next to
+  Listen/Stop, so there's no long mouse trip across the form between
+  stopping a recording and confirming the row. Also added a small "Last
+  added" readout beside the transcript preview, showing the point/date of
+  whatever was most recently added or edited, as an easy way to get your
+  bearings again after a pause.
+
+  v7: added a sequence check. These points always run 1 through 12 and
+  repeat, so when you hit Add Row (not while editing an existing row —
+  edits are assumed to be fixing something, not extending the sequence),
+  it compares the point number you just entered against what should come
+  next after the last row in the list. If it doesn't match — a skipped
+  number or the same number twice — you get a pop-up telling you what it
+  expected instead, with the choice to add the row anyway (for when
+  you're intentionally going back to fill in a gap later) or cancel and
+  fix the Point field first. Understands both digits ("5") and words
+  ("Five"), since that's how the recognizer sometimes transcribes them.
+
+  v8: taught it the common homophones Chrome's recognizer produces for
+  these particular numbers — "to"/"too" for two, "for"/"fore" for four,
+  "ate" for eight, "won" for one. Whenever the Point field holds something
+  recognizable (a digit, a number word, or one of these homophones), it's
+  normalized to a plain digit before the row is saved — so what ends up in
+  the list, the sequence check, and the eventual export is always a clean
+  number, never a stray word that happened to sound right.
+
+  How it works: tap "Listen", say "number <point number>, date <the date>"
+  — pausing between them is fine now — then tap the button again (it reads
+  "Stop" while listening) once you're done. It splits what it heard on
+  "number" and "date" into two boxes so you can glance-check (and hand-
+  correct) before adding the row. Everything you add autosaves to this
+  browser as you go, so closing the tab by accident won't lose your place.
+  When you're done, Export gives you one line per row as plain text
+  ("point, date") to hand back to Claude.
+
+  Note: opened as a raw file (file://), Chrome's microphone permission can
+  be flaky about remembering your choice between Listen taps. If it keeps
+  re-prompting, serve this file from a local address instead (e.g. run
+  "npx serve ." in this folder and open the http://localhost address it
+  prints) — a real address lets Chrome remember the permission properly.
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Delta Turning Points — Voice Entry</title>
+<style>
+  :root {
+    --bg: #1b1e24;
+    --panel: #242832;
+    --panel-light: #2d323e;
+    --border: #3a4050;
+    --text: #e8eaf0;
+    --text-soft: #9aa2b4;
+    --accent: #4fc3a1;
+    --accent-dark: #3a9d80;
+    --warn: #e07a5f;
+    --warn-dark: #c4604a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 20px;
+    max-width: 900px;
+    margin: 0 auto;
+    font-size: 17px;
+  }
+  h1 {
+    font-size: 1.05em;
+    margin: 4px 0 3px;
+  }
+  .sub {
+    color: var(--text-soft);
+    font-size: 0.75em;
+    margin-bottom: 14px;
+    line-height: 1.35;
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+    margin-bottom: 18px;
+  }
+  .listen-row {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  button {
+    font-size: 1em;
+    padding: 12px 20px;
+    border-radius: 10px;
+    border: none;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .btn-listen {
+    background: var(--accent);
+    color: #0c1210;
+    font-size: 1.1em;
+    padding: 16px 28px;
+  }
+  .btn-listen.active {
+    background: var(--warn);
+    color: #fff;
+  }
+  .btn-listen:disabled {
+    background: #555;
+    color: #999;
+    cursor: not-allowed;
+  }
+  .btn-secondary {
+    background: var(--panel-light);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  .btn-danger {
+    background: var(--warn-dark);
+    color: #fff;
+  }
+  .status {
+    font-size: 0.95em;
+    color: var(--text-soft);
+  }
+  .status.listening { color: var(--warn); font-weight: 600; }
+  .transcript-row {
+    display: flex;
+    gap: 12px;
+    align-items: stretch;
+    margin-bottom: 16px;
+  }
+  .transcript-box {
+    flex: 1;
+    background: var(--panel-light);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 0.9em;
+    color: var(--text-soft);
+    min-height: 1.4em;
+    word-break: break-word;
+  }
+  .last-entry-box {
+    flex: 0 0 auto;
+    max-width: 38%;
+    background: var(--panel-light);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 0.72em;
+    color: var(--text-soft);
+    display: flex;
+    align-items: center;
+    word-break: break-word;
+  }
+  .field-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .field label {
+    display: block;
+    font-size: 0.82em;
+    color: var(--text-soft);
+    margin-bottom: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .field input {
+    width: 100%;
+    font-size: 1.1em;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+  }
+  .field input:focus {
+    outline: 2px solid var(--accent);
+    border-color: var(--accent);
+  }
+  .add-row-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: flex-end;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.78em;
+  }
+  th, td {
+    text-align: left;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  th {
+    color: var(--text-soft);
+    font-weight: 600;
+    font-size: 0.78em;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  tr:hover td { background: var(--panel-light); }
+  .row-actions { display: flex; gap: 4px; }
+  .row-actions button {
+    padding: 2px 8px;
+    font-size: 0.85em;
+    border-radius: 5px;
+  }
+  .count-line {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+  .count-line span { color: var(--text-soft); font-size: 0.9em; }
+  textarea.export-output {
+    width: 100%;
+    min-height: 140px;
+    font-family: Consolas, Menlo, monospace;
+    font-size: 0.9em;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    margin-top: 10px;
+  }
+  .empty-hint {
+    color: var(--text-soft);
+    font-style: italic;
+    padding: 16px 0;
+  }
+  .unsupported {
+    background: var(--warn-dark);
+    color: #fff;
+    padding: 14px 18px;
+    border-radius: 10px;
+    margin-bottom: 18px;
+  }
+  .footer-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 14px;
+  }
+</style>
+</head>
+<body>
+
+  <h1>Delta Turning Points — Voice Entry</h1>
+  <p class="sub">
+    Tap Listen, say "number &lt;point number&gt;, date &lt;the date&gt;" — pausing
+    between them is fine — then tap the button again (it'll say "Stop") when
+    you're done with that row. Check the two boxes below, fix anything that
+    came out wrong, then Add Row.
+  </p>
+
+  <div id="unsupportedBanner" class="unsupported" style="display:none;">
+    This browser doesn't support voice input (Web Speech API). Please open this
+    page in Chrome on your desktop or Android phone instead — the two fields
+    below still work fine for typing by hand if needed.
+  </div>
+
+  <div class="panel">
+    <div class="listen-row">
+      <button id="listenBtn" class="btn-listen">🎤 Listen</button>
+      <button class="btn-listen" id="addRowBtn" style="padding:16px 24px;">+ Add Row</button>
+      <button class="btn-secondary" id="cancelEditBtn" style="display:none;">Cancel Edit</button>
+      <span id="status" class="status">Tap Listen, then speak the row.</span>
+    </div>
+    <div class="transcript-row">
+      <div class="transcript-box" id="transcriptBox">— heard text will appear here —</div>
+      <div class="last-entry-box" id="lastEntryBox">Last: —</div>
+    </div>
+
+    <div class="field-grid">
+      <div class="field">
+        <label for="fPoint">Point</label>
+        <input id="fPoint" type="text" placeholder="e.g. 5" />
+      </div>
+      <div class="field">
+        <label for="fDate">Date</label>
+        <input id="fDate" type="text" placeholder="e.g. 01/10/2026" />
+      </div>
+    </div>
+
+    <div class="add-row-actions">
+      <button class="btn-secondary" id="clearFieldsBtn">Clear Fields</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="count-line">
+      <strong>Entries</strong>
+      <span id="countLabel">0 rows</span>
+    </div>
+    <div id="tableWrap">
+      <p class="empty-hint">Nothing added yet — your first row will show up here.</p>
+    </div>
+    <div class="footer-actions">
+      <button class="btn-secondary" id="exportBtn">Export List</button>
+      <button class="btn-danger" id="clearAllBtn">Clear All Entries</button>
+    </div>
+    <textarea id="exportOutput" class="export-output" style="display:none;" readonly></textarea>
+    <div class="footer-actions" id="exportActions" style="display:none;">
+      <button class="btn-secondary" id="copyExportBtn">Copy to Clipboard</button>
+      <button class="btn-secondary" id="downloadExportBtn">Download .txt</button>
+    </div>
+  </div>
+
+<script>
+(function () {
+  const STORAGE_KEY = 'deltaVoiceEntryRows_v2';
+
+  const listenBtn = document.getElementById('listenBtn');
+  const statusEl = document.getElementById('status');
+  const transcriptBox = document.getElementById('transcriptBox');
+  const lastEntryBox = document.getElementById('lastEntryBox');
+  const fPoint = document.getElementById('fPoint');
+  const fDate = document.getElementById('fDate');
+  const addRowBtn = document.getElementById('addRowBtn');
+  const cancelEditBtn = document.getElementById('cancelEditBtn');
+  const clearFieldsBtn = document.getElementById('clearFieldsBtn');
+  const tableWrap = document.getElementById('tableWrap');
+  const countLabel = document.getElementById('countLabel');
+  const exportBtn = document.getElementById('exportBtn');
+  const clearAllBtn = document.getElementById('clearAllBtn');
+  const exportOutput = document.getElementById('exportOutput');
+  const exportActions = document.getElementById('exportActions');
+  const copyExportBtn = document.getElementById('copyExportBtn');
+  const downloadExportBtn = document.getElementById('downloadExportBtn');
+
+  // ---- persistence ----
+  function loadRows() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch (e) { return []; }
+  }
+  function saveRows(rows) {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(rows)); } catch (e) {}
+  }
+
+  let rows = loadRows();
+  let editingIndex = null; // v4: set while a row is being edited, so Save Change updates it in place
+
+  // ---- v7: sequence check (points run 1-12, repeating) ----
+  const WORD_NUMBERS = {
+    one: 1, won: 1,
+    two: 2, to: 2, too: 2,
+    three: 3,
+    four: 4, for: 4, fore: 4,
+    five: 5,
+    six: 6, sicks: 6,
+    seven: 7,
+    eight: 8, ate: 8,
+    nine: 9,
+    ten: 10,
+    eleven: 11,
+    twelve: 12
+  };
+  // Pulls a 1-12 point number out of whatever's in the Point field, whether
+  // it's a digit ("5") or a word ("Five") — the speech recognizer produces
+  // either depending on how it happened to hear you. Returns null if it
+  // can't tell, so the sequence check just gets skipped rather than guessed.
+  function parsePointNumber(val) {
+    if (val == null) return null;
+    const s = String(val).trim().toLowerCase();
+    if (!s) return null;
+    const digitMatch = s.match(/\d+/);
+    if (digitMatch) return parseInt(digitMatch[0], 10);
+    if (Object.prototype.hasOwnProperty.call(WORD_NUMBERS, s)) return WORD_NUMBERS[s];
+    return null;
+  }
+  // What point should logically follow the last row currently in the list.
+  // Null means "can't tell" (empty list, or last row's point didn't parse).
+  function getExpectedNextPoint() {
+    if (rows.length === 0) return 1;
+    const lastPoint = parsePointNumber(rows[rows.length - 1].point);
+    if (lastPoint == null) return null;
+    return (lastPoint % 12) + 1;
+  }
+
+  // ---- rendering ----
+  function updateLastEntryBox() {
+    if (rows.length === 0) {
+      lastEntryBox.textContent = 'Last: —';
+      return;
+    }
+    const last = rows[rows.length - 1];
+    lastEntryBox.textContent = 'Last (#' + rows.length + '): Point ' + (last.point || '—') + ', ' + (last.date || '—');
+  }
+
+  function renderTable() {
+    updateLastEntryBox();
+    countLabel.textContent = rows.length + (rows.length === 1 ? ' row' : ' rows');
+    if (rows.length === 0) {
+      tableWrap.innerHTML = '<p class="empty-hint">Nothing added yet — your first row will show up here.</p>';
+      return;
+    }
+    let html = '<table><thead><tr>' +
+      '<th>#</th><th>Point</th><th>Date</th><th></th>' +
+      '</tr></thead><tbody>';
+    rows.forEach((r, i) => {
+      html += '<tr>' +
+        '<td>' + (i + 1) + '</td>' +
+        '<td>' + escapeHtml(r.point) + '</td>' +
+        '<td>' + escapeHtml(r.date) + '</td>' +
+        '<td class="row-actions">' +
+          '<button class="btn-secondary" onclick="editRow(' + i + ')">Edit</button>' +
+          '<button class="btn-danger" onclick="deleteRow(' + i + ')">Delete</button>' +
+        '</td>' +
+      '</tr>';
+    });
+    html += '</tbody></table>';
+    tableWrap.innerHTML = html;
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[c]);
+  }
+
+  window.editRow = function (i) {
+    const r = rows[i];
+    fPoint.value = r.point;
+    fDate.value = r.date;
+    editingIndex = i;
+    addRowBtn.textContent = 'Save Change';
+    cancelEditBtn.style.display = 'inline-block';
+    fPoint.focus();
+  };
+
+  function cancelEdit() {
+    editingIndex = null;
+    addRowBtn.textContent = '+ Add Row';
+    cancelEditBtn.style.display = 'none';
+    clearFields();
+  }
+  cancelEditBtn.addEventListener('click', cancelEdit);
+
+  window.deleteRow = function (i) {
+    rows.splice(i, 1);
+    if (editingIndex === i) {
+      cancelEdit();
+    } else if (editingIndex !== null && i < editingIndex) {
+      editingIndex -= 1; // keep pointing at the right row after the shift
+    }
+    saveRows(rows);
+    renderTable();
+  };
+
+  // ---- field clearing / add row ----
+  function clearFields() {
+    fPoint.value = '';
+    fDate.value = '';
+    transcriptBox.textContent = '— heard text will appear here —';
+  }
+
+  addRowBtn.addEventListener('click', () => {
+    if (!fPoint.value.trim() && !fDate.value.trim()) {
+      return;
+    }
+    const rawPoint = fPoint.value.trim();
+    const normalizedPoint = parsePointNumber(rawPoint);
+    const entry = {
+      // v8: store the plain digit whenever it's recognizable (covers
+      // homophones the recognizer tends to produce, like "to"/"too" for
+      // "two" or "for"/"ate" for "four"/"eight") rather than the raw heard
+      // word, so the row — and the sequence check, and the eventual export
+      // — all see a clean number instead of stray text.
+      point: normalizedPoint != null ? String(normalizedPoint) : rawPoint,
+      date: fDate.value.trim()
+    };
+    if (editingIndex !== null) {
+      // v4: update the existing row in place rather than appending, so a
+      // corrected row stays where it was in the list.
+      rows[editingIndex] = entry;
+      editingIndex = null;
+      addRowBtn.textContent = '+ Add Row';
+      cancelEditBtn.style.display = 'none';
+    } else {
+      // v7: sequence check — only for a genuinely new row, not an edit.
+      const expected = getExpectedNextPoint();
+      const entered = parsePointNumber(entry.point);
+      if (expected != null && entered != null && entered !== expected) {
+        const proceed = confirm(
+          'Expected point ' + expected + ' next, but this row says point ' + entered + '.\n\n' +
+          'Looks like a skipped or repeated number. Click OK to add it anyway ' +
+          '(e.g. if you\'re filling in a gap on purpose), or Cancel to fix the ' +
+          'Point field first.'
+        );
+        if (!proceed) {
+          fPoint.focus();
+          return;
+        }
+      }
+      rows.push(entry);
+    }
+    saveRows(rows);
+    renderTable();
+    clearFields();
+    fPoint.focus();
+  });
+
+  clearFieldsBtn.addEventListener('click', () => {
+    if (editingIndex !== null) { cancelEdit(); return; }
+    clearFields();
+  });
+
+  clearAllBtn.addEventListener('click', () => {
+    if (rows.length === 0) return;
+    if (confirm('Clear all ' + rows.length + ' entries? This cannot be undone.')) {
+      rows = [];
+      saveRows(rows);
+      renderTable();
+    }
+  });
+
+  // ---- export ----
+  function buildExportText() {
+    return rows.map(r => [r.point, r.date].join(', ')).join('\n');
+  }
+
+  exportBtn.addEventListener('click', () => {
+    if (rows.length === 0) {
+      alert('No entries to export yet.');
+      return;
+    }
+    exportOutput.value = buildExportText();
+    exportOutput.style.display = 'block';
+    exportActions.style.display = 'flex';
+  });
+
+  copyExportBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(exportOutput.value);
+      copyExportBtn.textContent = 'Copied!';
+      setTimeout(() => { copyExportBtn.textContent = 'Copy to Clipboard'; }, 1500);
+    } catch (e) {
+      exportOutput.select();
+      document.execCommand('copy');
+    }
+  });
+
+  downloadExportBtn.addEventListener('click', () => {
+    const blob = new Blob([exportOutput.value], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'delta-turning-points.txt';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  });
+
+  // ---- speech recognition ----
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let recognizing = false;
+  let recognition = null;
+  let finalTranscript = '';
+
+  if (!SpeechRecognition) {
+    document.getElementById('unsupportedBanner').style.display = 'block';
+    listenBtn.disabled = true;
+    statusEl.textContent = 'Voice input not available in this browser.';
+  } else {
+    recognition = new SpeechRecognition();
+    recognition.lang = 'en-US';
+    // v3: continuous + interim so a pause mid-row (e.g. between the number
+    // and the date) doesn't end the recording — it keeps accumulating until
+    // Stop is tapped. interimResults just drives the live preview text.
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+
+    recognition.onstart = () => {
+      recognizing = true;
+      finalTranscript = '';
+      listenBtn.textContent = '⏹ Stop';
+      listenBtn.classList.add('active');
+      statusEl.textContent = 'Listening — say "number... date..." then tap Stop when done.';
+      statusEl.classList.add('listening');
+      transcriptBox.textContent = '— listening —';
+    };
+
+    recognition.onend = () => {
+      recognizing = false;
+      listenBtn.textContent = '🎤 Listen';
+      listenBtn.classList.remove('active');
+      statusEl.classList.remove('listening');
+      const transcript = finalTranscript.trim();
+      if (transcript) {
+        transcriptBox.textContent = '"' + transcript + '"';
+        parseTranscript(transcript);
+        statusEl.textContent = 'Got it — check the two boxes below, then Add Row.';
+      } else {
+        statusEl.textContent = 'Didn\'t catch anything — tap Listen and try again.';
+      }
+    };
+
+    recognition.onerror = (event) => {
+      statusEl.textContent = 'Heard nothing usable (' + event.error + '). Try again.';
+    };
+
+    recognition.onresult = (event) => {
+      let interim = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const piece = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          finalTranscript += piece + ' ';
+        } else {
+          interim += piece;
+        }
+      }
+      transcriptBox.textContent = '"' + (finalTranscript + interim).trim() + '"';
+    };
+
+    listenBtn.addEventListener('click', () => {
+      if (recognizing) {
+        recognition.stop();
+        return;
+      }
+      try {
+        recognition.start();
+      } catch (e) {
+        statusEl.textContent = 'Could not start listening — try again.';
+      }
+    });
+  }
+
+  // Splits a transcript like "number five date january tenth twenty twenty
+  // six" into two chunks using "number" and "date" as the split points.
+  // "number" is used instead of "point" because Chrome's recognizer tends
+  // to hear "point <digit>" as a decimal point (e.g. ".5"), which swallows
+  // the word entirely and breaks the split.
+  function parseTranscript(transcript) {
+    const text = ' ' + transcript.toLowerCase().replace(/[.,]/g, ' ') + ' ';
+    const labels = ['number', 'date'];
+    const positions = [];
+
+    labels.forEach(label => {
+      const re = new RegExp('\\b' + label + '\\b');
+      const m = re.exec(text);
+      if (m) positions.push({ label, index: m.index });
+    });
+
+    positions.sort((a, b) => a.index - b.index);
+
+    const chunks = { number: '', date: '' };
+    for (let i = 0; i < positions.length; i++) {
+      const cur = positions[i];
+      const nextIndex = (i + 1 < positions.length) ? positions[i + 1].index : text.length;
+      const sliceStart = cur.index + cur.label.length;
+      let chunk = text.slice(sliceStart, nextIndex).trim();
+      chunks[cur.label] = chunk;
+    }
+
+    // Fall back gracefully: if neither label was heard at all, dump the
+    // whole transcript into Date so nothing is silently lost — easy to
+    // notice and redo, or to hand-copy pieces out of.
+    if (positions.length === 0) {
+      fDate.value = transcript;
+      return;
+    }
+
+    if (chunks.number) fPoint.value = titleCase(chunks.number);
+    if (chunks.date) fDate.value = titleCase(chunks.date);
+  }
+
+  function titleCase(s) {
+    return s.replace(/\b\w/g, c => c.toUpperCase());
+  }
+
+  // ---- init ----
+  renderTable();
+})();
+</script>
+
+</body>
+</html>

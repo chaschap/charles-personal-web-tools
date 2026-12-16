@@ -1,0 +1,361 @@
+<!-- joke-book.html — v1 — 2026-12-15 — voice-dictated joke list with G/B/J tell-tracking checkboxes -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Joke Book</title>
+<style>
+  :root {
+    --bg: #1a1a1f;
+    --panel: #242430;
+    --panel2: #2c2c3a;
+    --border: #3a3a4a;
+    --text: #e8e8ec;
+    --muted: #9a9aab;
+    --accent: #5b8cff;
+    --accent-active: #ff5b5b;
+    --danger: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    justify-content: center;
+    padding: 24px 12px 60px;
+  }
+  .container {
+    width: 100%;
+    max-width: 680px;
+  }
+  h1 {
+    text-align: center;
+    font-size: 1.8rem;
+    margin: 0 0 18px;
+    letter-spacing: 0.5px;
+  }
+  .controls {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 18px;
+  }
+  #listenBtn {
+    font-size: 1.1rem;
+    padding: 14px 32px;
+    border-radius: 30px;
+    border: none;
+    background: var(--accent);
+    color: white;
+    cursor: pointer;
+    font-weight: 600;
+    transition: background 0.15s ease;
+  }
+  #listenBtn.active {
+    background: var(--accent-active);
+  }
+  #statusEl {
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.9rem;
+    margin-bottom: 16px;
+    min-height: 1.2em;
+  }
+  #unsupportedBanner {
+    display: none;
+    background: #4a2a2a;
+    color: #ffb3b3;
+    padding: 10px 14px;
+    border-radius: 8px;
+    margin-bottom: 14px;
+    font-size: 0.9rem;
+    text-align: center;
+  }
+  .joke-list {
+    max-height: 70vh;
+    overflow-y: auto;
+    padding-right: 8px;
+    border-radius: 10px;
+  }
+  /* scrollbar for the whole list, on the right */
+  .joke-list::-webkit-scrollbar { width: 10px; }
+  .joke-list::-webkit-scrollbar-track { background: var(--bg); }
+  .joke-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 5px; }
+
+  .joke-entry {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    margin-bottom: 14px;
+  }
+  .joke-entry.new {
+    border-color: var(--accent);
+  }
+  .delete-btn {
+    background: none;
+    border: none;
+    font-size: 1.3rem;
+    cursor: pointer;
+    color: var(--muted);
+    padding: 4px 6px;
+    line-height: 1;
+    border-radius: 6px;
+    flex-shrink: 0;
+  }
+  .delete-btn:hover {
+    color: var(--danger);
+    background: rgba(255,107,107,0.12);
+  }
+  .joke-main {
+    flex: 1;
+    min-width: 0;
+  }
+  .joke-text {
+    width: 100%;
+    min-height: 7.5em;
+    max-height: 7.5em;
+    resize: vertical;
+    overflow-y: auto;
+    background: var(--panel2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    font-size: 1rem;
+    line-height: 1.4;
+    font-family: inherit;
+  }
+  .joke-text::placeholder { color: var(--muted); }
+  .checkboxes {
+    display: flex;
+    gap: 18px;
+    margin-top: 8px;
+    padding-left: 2px;
+  }
+  .checkboxes label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--muted);
+    font-size: 0.95rem;
+    cursor: pointer;
+    user-select: none;
+  }
+  .checkboxes input[type="checkbox"] {
+    width: 17px;
+    height: 17px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .checkboxes label.checked { color: var(--text); }
+  .empty-msg {
+    text-align: center;
+    color: var(--muted);
+    padding: 30px 10px;
+    font-size: 0.95rem;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Joke Book</h1>
+  <div class="controls">
+    <button id="listenBtn">🎤 Listen</button>
+  </div>
+  <div id="statusEl"></div>
+  <div id="unsupportedBanner">Voice input isn't available in this browser — try Chrome.</div>
+
+  <div id="jokeList" class="joke-list"></div>
+</div>
+
+<script>
+  const STORAGE_KEY = 'jokeBookEntries';
+  const listenBtn = document.getElementById('listenBtn');
+  const statusEl = document.getElementById('statusEl');
+  const jokeList = document.getElementById('jokeList');
+
+  // ---- storage ----
+  function loadEntries() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+  function saveEntries(entries) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+  }
+  let entries = loadEntries();
+
+  function newId() {
+    return 'j' + Date.now() + Math.floor(Math.random() * 1000);
+  }
+
+  // ---- rendering ----
+  function render() {
+    jokeList.innerHTML = '';
+    if (entries.length === 0) {
+      const msg = document.createElement('div');
+      msg.className = 'empty-msg';
+      msg.textContent = 'No jokes yet — tap Listen and tell one.';
+      jokeList.appendChild(msg);
+      return;
+    }
+    entries.forEach(entry => {
+      jokeList.appendChild(buildEntryEl(entry));
+    });
+  }
+
+  function buildEntryEl(entry) {
+    const wrap = document.createElement('div');
+    wrap.className = 'joke-entry';
+    wrap.dataset.id = entry.id;
+
+    const trash = document.createElement('button');
+    trash.className = 'delete-btn';
+    trash.title = 'Delete this joke';
+    trash.textContent = '🗑️';
+    trash.addEventListener('click', () => {
+      if (entry.text.trim() && !confirm('Delete this joke?')) return;
+      entries = entries.filter(e => e.id !== entry.id);
+      saveEntries(entries);
+      render();
+    });
+
+    const main = document.createElement('div');
+    main.className = 'joke-main';
+
+    const textarea = document.createElement('textarea');
+    textarea.className = 'joke-text';
+    textarea.placeholder = 'Joke text...';
+    textarea.value = entry.text || '';
+    textarea.addEventListener('input', () => {
+      entry.text = textarea.value;
+      saveEntries(entries);
+    });
+
+    const checkRow = document.createElement('div');
+    checkRow.className = 'checkboxes';
+    ['G', 'B', 'J'].forEach(group => {
+      const label = document.createElement('label');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !!entry[group];
+      if (cb.checked) label.classList.add('checked');
+      cb.addEventListener('change', () => {
+        entry[group] = cb.checked;
+        label.classList.toggle('checked', cb.checked);
+        saveEntries(entries);
+      });
+      label.appendChild(cb);
+      label.appendChild(document.createTextNode(group));
+      checkRow.appendChild(label);
+    });
+
+    main.appendChild(textarea);
+    main.appendChild(checkRow);
+    wrap.appendChild(trash);
+    wrap.appendChild(main);
+    return wrap;
+  }
+
+  render();
+
+  // ---- speech recognition ----
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let recognizing = false;
+  let recognition = null;
+  let activeEntry = null;
+  let activeTextarea = null;
+  let finalTranscript = '';
+
+  if (!SpeechRecognition) {
+    document.getElementById('unsupportedBanner').style.display = 'block';
+    listenBtn.disabled = true;
+    statusEl.textContent = 'Voice input not available in this browser.';
+  } else {
+    recognition = new SpeechRecognition();
+    recognition.lang = 'en-US';
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+
+    recognition.onstart = () => {
+      recognizing = true;
+      finalTranscript = '';
+      listenBtn.textContent = '⏹ Stop';
+      listenBtn.classList.add('active');
+      statusEl.textContent = 'Listening — tap Stop when you\'re done telling it.';
+
+      // start a brand-new entry and fill it live as you talk
+      activeEntry = { id: newId(), text: '', G: false, B: false, J: false };
+      entries.unshift(activeEntry);
+      render();
+      const el = jokeList.querySelector('[data-id="' + activeEntry.id + '"]');
+      if (el) {
+        el.classList.add('new');
+        activeTextarea = el.querySelector('.joke-text');
+      }
+    };
+
+    recognition.onend = () => {
+      recognizing = false;
+      listenBtn.textContent = '🎤 Listen';
+      listenBtn.classList.remove('active');
+      if (activeEntry) {
+        activeEntry.text = finalTranscript.trim();
+        // drop it if nothing was actually heard
+        if (!activeEntry.text) {
+          entries = entries.filter(e => e.id !== activeEntry.id);
+        }
+        saveEntries(entries);
+        render();
+      }
+      statusEl.textContent = activeEntry && activeEntry.text
+        ? 'Got it — check it over, tick off who you\'ve told, or tap Listen for another.'
+        : 'Didn\'t catch anything — tap Listen and try again.';
+      activeEntry = null;
+      activeTextarea = null;
+    };
+
+    recognition.onerror = (event) => {
+      statusEl.textContent = 'Heard nothing usable (' + event.error + '). Try again.';
+    };
+
+    recognition.onresult = (event) => {
+      let interim = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const piece = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          finalTranscript += piece + ' ';
+        } else {
+          interim += piece;
+        }
+      }
+      if (activeTextarea) {
+        activeTextarea.value = (finalTranscript + interim).trim();
+      }
+    };
+
+    listenBtn.addEventListener('click', () => {
+      if (recognizing) {
+        recognition.stop();
+        return;
+      }
+      try {
+        recognition.start();
+      } catch (e) {
+        statusEl.textContent = 'Could not start listening — try again.';
+      }
+    });
+  }
+</script>
+</body>
+</html>
