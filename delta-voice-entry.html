@@ -1,4 +1,4 @@
-<!-- delta-voice-entry.html — v9 — 2026-12-15 — added Import List, so a .txt from Export can be loaded back in on a different address (e.g. moving from localhost to GitHub Pages) -->
+<!-- delta-voice-entry.html — v10 — 2026-12-15 — removed the Clear All Entries button (accidental-wipe risk); individual row delete still works; ask Claude to re-add it if you ever need it back -->
 <!--
   One-off personal tool: voice-dictate Delta Phenomenon turning-point rows
   (Point, Date) instead of typing them by hand while reading them off
@@ -349,7 +349,6 @@
     <div class="footer-actions">
       <button class="btn-secondary" id="exportBtn">Export List</button>
       <button class="btn-secondary" id="importBtn">Import List</button>
-      <button class="btn-danger" id="clearAllBtn">Clear All Entries</button>
     </div>
     <input type="file" id="importFileInput" accept=".txt,.csv,text/plain" style="display:none;">
     <textarea id="exportOutput" class="export-output" style="display:none;" readonly></textarea>
@@ -377,7 +376,6 @@
   const exportBtn = document.getElementById('exportBtn');
   const importBtn = document.getElementById('importBtn');
   const importFileInput = document.getElementById('importFileInput');
-  const clearAllBtn = document.getElementById('clearAllBtn');
   const exportOutput = document.getElementById('exportOutput');
   const exportActions = document.getElementById('exportActions');
   const copyExportBtn = document.getElementById('copyExportBtn');
@@ -560,15 +558,6 @@
   clearFieldsBtn.addEventListener('click', () => {
     if (editingIndex !== null) { cancelEdit(); return; }
     clearFields();
-  });
-
-  clearAllBtn.addEventListener('click', () => {
-    if (rows.length === 0) return;
-    if (confirm('Clear all ' + rows.length + ' entries? This cannot be undone.')) {
-      rows = [];
-      saveRows(rows);
-      renderTable();
-    }
   });
 
   // ---- import ----
