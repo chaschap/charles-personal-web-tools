@@ -1,0 +1,94 @@
+<!-- index.html — v2 — 2026-12-15 — added Delta Voice Entry card -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Charles's Web Tools</title>
+<style>
+  :root {
+    --bg: #1a1a1f;
+    --panel: #242430;
+    --border: #3a3a4a;
+    --text: #e8e8ec;
+    --muted: #9a9aab;
+    --accent: #5b8cff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    justify-content: center;
+    padding: 40px 16px;
+  }
+  .container {
+    width: 100%;
+    max-width: 480px;
+  }
+  h1 {
+    text-align: center;
+    font-size: 1.6rem;
+    margin: 0 0 28px;
+  }
+  .tool-list {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .tool-card {
+    display: block;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px;
+    text-decoration: none;
+    color: var(--text);
+    transition: border-color 0.15s ease, transform 0.1s ease;
+  }
+  .tool-card:hover {
+    border-color: var(--accent);
+    transform: translateY(-1px);
+  }
+  .tool-name {
+    font-size: 1.15rem;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .tool-desc {
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Charles's Web Tools</h1>
+  <div class="tool-list">
+
+    <a class="tool-card" href="joke-book.html">
+      <div class="tool-name">📓 Joke Book</div>
+      <div class="tool-desc">Voice-dictated joke list with G / B / J tell-tracking checkboxes</div>
+    </a>
+
+    <a class="tool-card" href="harmonica-tuner.html">
+      <div class="tool-name">🎵 Harmonica Tuner &amp; Bend Trainer</div>
+      <div class="tool-desc">Mic-based tuner and bend practice for your diatonic harmonica</div>
+    </a>
+
+    <a class="tool-card" href="delta-voice-entry.html">
+      <div class="tool-name">📈 Delta Voice Entry</div>
+      <div class="tool-desc">Voice-dictated point/date entry for the Delta Phenomenon ITD data</div>
+    </a>
+
+    <!-- To add a new tool later, copy one of the <a class="tool-card">...</a>
+         blocks above, change the href to the new file's name, and update
+         the name/description text. -->
+
+  </div>
+</div>
+</body>
+</html>
