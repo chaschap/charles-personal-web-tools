@@ -1,4 +1,4 @@
-<!-- delta-voice-entry.html — v8 — 2026-12-08 -->
+<!-- delta-voice-entry.html — v9 — 2026-12-15 — added Import List, so a .txt from Export can be loaded back in on a different address (e.g. moving from localhost to GitHub Pages) -->
 <!--
   One-off personal tool: voice-dictate Delta Phenomenon turning-point rows
   (Point, Date) instead of typing them by hand while reading them off
@@ -348,8 +348,10 @@
     </div>
     <div class="footer-actions">
       <button class="btn-secondary" id="exportBtn">Export List</button>
+      <button class="btn-secondary" id="importBtn">Import List</button>
       <button class="btn-danger" id="clearAllBtn">Clear All Entries</button>
     </div>
+    <input type="file" id="importFileInput" accept=".txt,.csv,text/plain" style="display:none;">
     <textarea id="exportOutput" class="export-output" style="display:none;" readonly></textarea>
     <div class="footer-actions" id="exportActions" style="display:none;">
       <button class="btn-secondary" id="copyExportBtn">Copy to Clipboard</button>
@@ -373,6 +375,8 @@
   const tableWrap = document.getElementById('tableWrap');
   const countLabel = document.getElementById('countLabel');
   const exportBtn = document.getElementById('exportBtn');
+  const importBtn = document.getElementById('importBtn');
+  const importFileInput = document.getElementById('importFileInput');
   const clearAllBtn = document.getElementById('clearAllBtn');
   const exportOutput = document.getElementById('exportOutput');
   const exportActions = document.getElementById('exportActions');
@@ -565,6 +569,58 @@
       saveRows(rows);
       renderTable();
     }
+  });
+
+  // ---- import ----
+  // Reads back the same "point, date" per-line format the Export button
+  // produces (via Download .txt or Copy to Clipboard), so moving your
+  // list to a different address (e.g. localhost -> GitHub Pages) is just
+  // export-then-import, with nothing sent anywhere else.
+  function parseImportText(text) {
+    const lines = text.split(/\r?\n/);
+    const result = [];
+    lines.forEach(line => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      const commaPos = trimmed.indexOf(',');
+      if (commaPos === -1) return;
+      const point = trimmed.slice(0, commaPos).trim();
+      const date = trimmed.slice(commaPos + 1).trim();
+      if (point && date) result.push({ point: point, date: date });
+    });
+    return result;
+  }
+
+  importBtn.addEventListener('click', () => importFileInput.click());
+
+  importFileInput.addEventListener('change', () => {
+    const file = importFileInput.files[0];
+    importFileInput.value = ''; // so picking the same file again still fires 'change'
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const parsed = parseImportText(String(reader.result || ''));
+      if (parsed.length === 0) {
+        alert('Could not find any point/date rows in that file.');
+        return;
+      }
+      let incoming = parsed;
+      if (rows.length > 0) {
+        const replace = confirm(
+          'You already have ' + rows.length + ' row(s) in this list.\n\n' +
+          'Click OK to REPLACE them with the ' + parsed.length + ' row(s) from the file, ' +
+          'or Cancel to ADD the imported rows onto the end of your current list instead.'
+        );
+        incoming = replace ? parsed : rows.concat(parsed);
+      }
+      rows = incoming;
+      saveRows(rows);
+      renderTable();
+      alert('Imported ' + parsed.length + ' row(s). List now has ' + rows.length + ' total.');
+    };
+    reader.onerror = () => alert('Could not read that file — try again.');
+    reader.readAsText(file);
   });
 
   // ---- export ----
