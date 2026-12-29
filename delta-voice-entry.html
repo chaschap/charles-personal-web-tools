@@ -1,4 +1,4 @@
-<!-- delta-voice-entry.html — v10 — 2026-12-15 — removed the Clear All Entries button (accidental-wipe risk); individual row delete still works; ask Claude to re-add it if you ever need it back -->
+<!-- delta-voice-entry.html — v11 — 2026-12-29 — Listen now auto-restarts quietly after Chrome's normal silence timeout instead of stopping and making you click Listen again; only a real mic problem (denied/no device) or your own Stop click ends it for good -->
 <!--
   One-off personal tool: voice-dictate Delta Phenomenon turning-point rows
   (Point, Date) instead of typing them by hand while reading them off
@@ -655,6 +655,12 @@
   let recognizing = false;
   let recognition = null;
   let finalTranscript = '';
+  // v11: Chrome stops listening on its own after a few seconds of silence —
+  // most often right after you click Listen, before you've started talking.
+  // These track whether a stop was something YOU asked for (Stop button) so
+  // onend knows whether to quietly restart on its own or actually finish up.
+  let stopRequested = false;
+  let lastErrorType = null;
 
   if (!SpeechRecognition) {
     document.getElementById('unsupportedBanner').style.display = 'block';
@@ -672,21 +678,43 @@
 
     recognition.onstart = () => {
       recognizing = true;
-      finalTranscript = '';
+      lastErrorType = null;
       listenBtn.textContent = '⏹ Stop';
       listenBtn.classList.add('active');
       statusEl.textContent = 'Listening — say "number... date..." then tap Stop when done.';
       statusEl.classList.add('listening');
-      transcriptBox.textContent = '— listening —';
+      transcriptBox.textContent = finalTranscript.trim()
+        ? '"' + finalTranscript.trim() + '"'
+        : '— listening —';
     };
 
     recognition.onend = () => {
+      // v11: a hard failure (mic blocked, no mic found) should NOT auto-restart
+      // — that would just flash the mic icon forever. 'no-speech' (the normal
+      // silence timeout) and anything else unexpected should quietly resume.
+      const hardFailure = lastErrorType === 'not-allowed' ||
+                           lastErrorType === 'audio-capture' ||
+                           lastErrorType === 'service-not-allowed';
+      if (!stopRequested && !hardFailure) {
+        try {
+          recognition.start();
+          return; // still "recognizing" — don't touch the button/status
+        } catch (e) {
+          // fall through and finish up below if restart itself fails
+        }
+      }
+
       recognizing = false;
+      stopRequested = false;
       listenBtn.textContent = '🎤 Listen';
       listenBtn.classList.remove('active');
       statusEl.classList.remove('listening');
       const transcript = finalTranscript.trim();
-      if (transcript) {
+      if (hardFailure) {
+        statusEl.textContent = lastErrorType === 'not-allowed'
+          ? 'Microphone access was denied — check the site\'s mic permission and try again.'
+          : 'No microphone found — check it\'s connected and try again.';
+      } else if (transcript) {
         transcriptBox.textContent = '"' + transcript + '"';
         parseTranscript(transcript);
         statusEl.textContent = 'Got it — check the two boxes below, then Add Row.';
@@ -696,7 +724,12 @@
     };
 
     recognition.onerror = (event) => {
-      statusEl.textContent = 'Heard nothing usable (' + event.error + '). Try again.';
+      lastErrorType = event.error;
+      // 'no-speech' is just the normal silence timeout — onend will quietly
+      // restart listening on its own, so there's nothing to tell you here.
+      if (event.error !== 'no-speech') {
+        statusEl.textContent = 'Heard nothing usable (' + event.error + '). Try again.';
+      }
     };
 
     recognition.onresult = (event) => {
@@ -714,9 +747,13 @@
 
     listenBtn.addEventListener('click', () => {
       if (recognizing) {
+        stopRequested = true;
         recognition.stop();
         return;
       }
+      stopRequested = false;
+      lastErrorType = null;
+      finalTranscript = ''; // fresh start only when YOU click Listen, not on an auto-restart
       try {
         recognition.start();
       } catch (e) {
