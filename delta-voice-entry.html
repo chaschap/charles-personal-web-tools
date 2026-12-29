@@ -1,4 +1,4 @@
-<!-- delta-voice-entry.html — v15 — 2026-12-29 — merged in the Backup Now / auto-backup-every-10-rows / Restore feature from a separate Desktop copy of this file, so this one (with the continuous-listening mic fix) has it too -->
+<!-- delta-voice-entry.html — v16 — 2026-12-29 — the entries table now lists newest row first (no more scrolling to the bottom to see what you just added); the underlying stored order, export, and sequence-check are unchanged -->
 <!--
   One-off personal tool: voice-dictate Delta Phenomenon turning-point rows
   (Point, Date) instead of typing them by hand while reading them off
@@ -308,7 +308,7 @@
 </head>
 <body>
 
-  <h1>Delta Turning Points — Voice Entry <span style="font-size:0.35em; opacity:0.5; font-weight:normal;">v15</span></h1>
+  <h1>Delta Turning Points — Voice Entry <span style="font-size:0.55em; opacity:1; font-weight:700; color:var(--accent);">v16</span></h1>
   <p class="sub">
     Tap Listen, say "number &lt;point number&gt;, date &lt;the date&gt;" — pausing
     between them is fine — then tap the button again (it'll say "Stop") when
@@ -475,7 +475,13 @@
     let html = '<table><thead><tr>' +
       '<th>#</th><th>Point</th><th>Date</th><th></th>' +
       '</tr></thead><tbody>';
-    rows.forEach((r, i) => {
+    // v16: displayed newest-first (so the row you just added is right at the
+    // top, not a long scroll down) — but the underlying `rows` array itself
+    // is untouched and still stays in true chronological order, since that's
+    // what the sequence check, export, backup, and the DLL merge all rely on.
+    // The "#" column still shows each row's real position in that order.
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const r = rows[i];
       html += '<tr>' +
         '<td>' + (i + 1) + '</td>' +
         '<td>' + escapeHtml(r.point) + '</td>' +
@@ -485,7 +491,7 @@
           '<button class="btn-danger" onclick="deleteRow(' + i + ')">Delete</button>' +
         '</td>' +
       '</tr>';
-    });
+    }
     html += '</tbody></table>';
     tableWrap.innerHTML = html;
   }
