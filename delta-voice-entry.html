@@ -1,4 +1,4 @@
-<!-- delta-voice-entry.html — v16 — 2026-12-29 — the entries table now lists newest row first (no more scrolling to the bottom to see what you just added); the underlying stored order, export, and sequence-check are unchanged -->
+<!-- delta-voice-entry.html — v17 — 2026-12-29 — the entries table is now sorted by the actual Date value (oldest to newest), not by when you typed it in, so a late correction to an old row lands back in its right place and an out-of-order date stands out; storage order, export, backup, and the DLL merge are unchanged -->
 <!--
   One-off personal tool: voice-dictate Delta Phenomenon turning-point rows
   (Point, Date) instead of typing them by hand while reading them off
@@ -308,7 +308,7 @@
 </head>
 <body>
 
-  <h1>Delta Turning Points — Voice Entry <span style="font-size:0.55em; opacity:1; font-weight:700; color:var(--accent);">v16</span></h1>
+  <h1>Delta Turning Points — Voice Entry <span style="font-size:0.55em; opacity:1; font-weight:700; color:var(--accent);">v17</span></h1>
   <p class="sub">
     Tap Listen, say "number &lt;point number&gt;, date &lt;the date&gt;" — pausing
     between them is fine — then tap the button again (it'll say "Stop") when
@@ -475,12 +475,23 @@
     let html = '<table><thead><tr>' +
       '<th>#</th><th>Point</th><th>Date</th><th></th>' +
       '</tr></thead><tbody>';
-    // v16: displayed newest-first (so the row you just added is right at the
-    // top, not a long scroll down) — but the underlying `rows` array itself
-    // is untouched and still stays in true chronological order, since that's
-    // what the sequence check, export, backup, and the DLL merge all rely on.
+    // v17: displayed sorted by the actual Date value (oldest to newest) —
+    // this puts a late-dictated correction to an old row back where it
+    // chronologically belongs instead of floating to the top, and also
+    // makes a genuinely out-of-order/typo'd date stand out at a glance.
+    // The underlying `rows` array itself is untouched (still insertion
+    // order), since that's what export, backup, and the DLL merge rely on.
     // The "#" column still shows each row's real position in that order.
-    for (let i = rows.length - 1; i >= 0; i--) {
+    const order = rows.map((r, i) => i).sort((a, b) => {
+      const da = parseDateForSort(rows[a].date);
+      const db = parseDateForSort(rows[b].date);
+      if (da == null && db == null) return a - b;
+      if (da == null) return 1;  // can't-parse dates sink to the bottom — easy to spot
+      if (db == null) return -1;
+      if (da !== db) return da - db;
+      return a - b; // same date: fall back to entry order
+    });
+    order.forEach(i => {
       const r = rows[i];
       html += '<tr>' +
         '<td>' + (i + 1) + '</td>' +
@@ -491,9 +502,29 @@
           '<button class="btn-danger" onclick="deleteRow(' + i + ')">Delete</button>' +
         '</td>' +
       '</tr>';
-    }
+    });
     html += '</tbody></table>';
     tableWrap.innerHTML = html;
+  }
+
+  // v17: turns whatever's in the Date field into a sortable number of
+  // milliseconds, for the "sorted by date" table view above. Tries a normal
+  // parse first (handles "7/4/2031", "January 10, 2026", etc.), then falls
+  // back to a plain M/D/YYYY-style regex after stripping stray spaces (to
+  // cover things like "5/ 8/2030" that sometimes come out of dictation).
+  // Returns null — not a crash — for anything it can't make sense of, so
+  // that row just sorts to the bottom instead of breaking the whole list.
+  function parseDateForSort(s) {
+    if (!s) return null;
+    const cleaned = String(s).replace(/\s+/g, '');
+    let t = Date.parse(cleaned);
+    if (!isNaN(t)) return t;
+    const m = cleaned.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (m) {
+      const d = new Date(parseInt(m[3], 10), parseInt(m[1], 10) - 1, parseInt(m[2], 10));
+      if (!isNaN(d.getTime())) return d.getTime();
+    }
+    return null;
   }
 
   function escapeHtml(s) {
