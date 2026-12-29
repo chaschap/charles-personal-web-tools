@@ -1,4 +1,4 @@
-<!-- delta-voice-entry.html — v17 — 2026-12-29 — the entries table is now sorted by the actual Date value (oldest to newest), not by when you typed it in, so a late correction to an old row lands back in its right place and an out-of-order date stands out; storage order, export, backup, and the DLL merge are unchanged -->
+<!-- delta-voice-entry.html — v18 — 2026-12-29 — entries table sorted by Date, newest at the top (was oldest-first in v17); storage order, export, backup, and the DLL merge are unchanged -->
 <!--
   One-off personal tool: voice-dictate Delta Phenomenon turning-point rows
   (Point, Date) instead of typing them by hand while reading them off
@@ -308,7 +308,7 @@
 </head>
 <body>
 
-  <h1>Delta Turning Points — Voice Entry <span style="font-size:0.55em; opacity:1; font-weight:700; color:var(--accent);">v17</span></h1>
+  <h1>Delta Turning Points — Voice Entry <span style="font-size:0.55em; opacity:1; font-weight:700; color:var(--accent);">v18</span></h1>
   <p class="sub">
     Tap Listen, say "number &lt;point number&gt;, date &lt;the date&gt;" — pausing
     between them is fine — then tap the button again (it'll say "Stop") when
@@ -475,20 +475,22 @@
     let html = '<table><thead><tr>' +
       '<th>#</th><th>Point</th><th>Date</th><th></th>' +
       '</tr></thead><tbody>';
-    // v17: displayed sorted by the actual Date value (oldest to newest) —
+    // v18: displayed sorted by the actual Date value, newest at the top —
     // this puts a late-dictated correction to an old row back where it
-    // chronologically belongs instead of floating to the top, and also
-    // makes a genuinely out-of-order/typo'd date stand out at a glance.
-    // The underlying `rows` array itself is untouched (still insertion
-    // order), since that's what export, backup, and the DLL merge rely on.
-    // The "#" column still shows each row's real position in that order.
+    // chronologically belongs instead of floating to the top by entry
+    // order, and makes a genuinely out-of-order/typo'd date stand out at
+    // a glance. The underlying `rows` array itself is untouched (still
+    // insertion order), since that's what export, backup, and the DLL
+    // merge rely on. The "#" column still shows each row's real position
+    // in that order. Unparseable dates always sink to the very bottom
+    // (regardless of newest/oldest direction) so they're easy to spot.
     const order = rows.map((r, i) => i).sort((a, b) => {
       const da = parseDateForSort(rows[a].date);
       const db = parseDateForSort(rows[b].date);
       if (da == null && db == null) return a - b;
       if (da == null) return 1;  // can't-parse dates sink to the bottom — easy to spot
       if (db == null) return -1;
-      if (da !== db) return da - db;
+      if (da !== db) return db - da; // newest first
       return a - b; // same date: fall back to entry order
     });
     order.forEach(i => {
