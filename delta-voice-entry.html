@@ -1,4 +1,4 @@
-<!-- delta-voice-entry.html — v12 — 2026-12-29 — the auto-restart now retries with a short delay instead of giving up on the first try (Chrome needs a beat before it'll restart listening); only a real mic problem (denied/no device) or your own Stop click ends it for good -->
+<!-- delta-voice-entry.html — v13 — 2026-12-29 — auto-restart now clears state with abort() first and retries longer; if it still can't restart it shows the real browser error on screen so we can see exactly what's blocking it -->
 <!--
   One-off personal tool: voice-dictate Delta Phenomenon turning-point rows
   (Point, Date) instead of typing them by hand while reading them off
@@ -703,22 +703,27 @@
       finishListening(hardFailure);
     };
 
-    // v12: Chrome needs a short beat after onend before start() will work
+    // v13: Chrome needs a short beat after onend before start() will work
     // again — calling it immediately throws, so a restart has to retry a
     // few times with a small delay rather than give up on the first try.
+    // abort() first clears out any leftover internal state from the prior
+    // session before we try to start a new one.
     function attemptRestart(tryNum) {
-      try {
-        recognition.start();
-      } catch (e) {
-        if (tryNum < 6) {
-          setTimeout(() => attemptRestart(tryNum + 1), 200);
-        } else {
-          finishListening(false);
+      try { recognition.abort(); } catch (e) { /* ignore */ }
+      setTimeout(() => {
+        try {
+          recognition.start();
+        } catch (e) {
+          if (tryNum < 8) {
+            setTimeout(() => attemptRestart(tryNum + 1), 250);
+          } else {
+            finishListening(false, e);
+          }
         }
-      }
+      }, 60);
     }
 
-    function finishListening(hardFailure) {
+    function finishListening(hardFailure, restartError) {
       recognizing = false;
       stopRequested = false;
       listenBtn.textContent = '🎤 Listen';
@@ -729,6 +734,13 @@
         statusEl.textContent = lastErrorType === 'not-allowed'
           ? 'Microphone access was denied — check the site\'s mic permission and try again.'
           : 'No microphone found — check it\'s connected and try again.';
+      } else if (restartError) {
+        // v13: diagnostic — tells us exactly why the auto-restart gave up,
+        // so we can fix the real cause instead of guessing again.
+        statusEl.textContent = 'Auto-restart failed (' + restartError.name +
+          (restartError.message ? ': ' + restartError.message : '') +
+          ') — tap Listen to continue. Last heard: ' + (lastErrorType || 'nothing noted') + '.';
+        if (transcript) { transcriptBox.textContent = '"' + transcript + '"'; }
       } else if (transcript) {
         transcriptBox.textContent = '"' + transcript + '"';
         parseTranscript(transcript);
