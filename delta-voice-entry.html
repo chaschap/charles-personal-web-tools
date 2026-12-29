@@ -1,4 +1,4 @@
-<!-- delta-voice-entry.html — v11 — 2026-12-29 — Listen now auto-restarts quietly after Chrome's normal silence timeout instead of stopping and making you click Listen again; only a real mic problem (denied/no device) or your own Stop click ends it for good -->
+<!-- delta-voice-entry.html — v12 — 2026-12-29 — the auto-restart now retries with a short delay instead of giving up on the first try (Chrome needs a beat before it'll restart listening); only a real mic problem (denied/no device) or your own Stop click ends it for good -->
 <!--
   One-off personal tool: voice-dictate Delta Phenomenon turning-point rows
   (Point, Date) instead of typing them by hand while reading them off
@@ -689,21 +689,36 @@
     };
 
     recognition.onend = () => {
-      // v11: a hard failure (mic blocked, no mic found) should NOT auto-restart
+      // v12: a hard failure (mic blocked, no mic found) should NOT auto-restart
       // — that would just flash the mic icon forever. 'no-speech' (the normal
       // silence timeout) and anything else unexpected should quietly resume.
       const hardFailure = lastErrorType === 'not-allowed' ||
                            lastErrorType === 'audio-capture' ||
                            lastErrorType === 'service-not-allowed';
       if (!stopRequested && !hardFailure) {
-        try {
-          recognition.start();
-          return; // still "recognizing" — don't touch the button/status
-        } catch (e) {
-          // fall through and finish up below if restart itself fails
-        }
+        attemptRestart(0);
+        return; // still "recognizing" — don't touch the button/status
       }
 
+      finishListening(hardFailure);
+    };
+
+    // v12: Chrome needs a short beat after onend before start() will work
+    // again — calling it immediately throws, so a restart has to retry a
+    // few times with a small delay rather than give up on the first try.
+    function attemptRestart(tryNum) {
+      try {
+        recognition.start();
+      } catch (e) {
+        if (tryNum < 6) {
+          setTimeout(() => attemptRestart(tryNum + 1), 200);
+        } else {
+          finishListening(false);
+        }
+      }
+    }
+
+    function finishListening(hardFailure) {
       recognizing = false;
       stopRequested = false;
       listenBtn.textContent = '🎤 Listen';
@@ -721,7 +736,7 @@
       } else {
         statusEl.textContent = 'Didn\'t catch anything — tap Listen and try again.';
       }
-    };
+    }
 
     recognition.onerror = (event) => {
       lastErrorType = event.error;
