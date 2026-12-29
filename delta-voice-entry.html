@@ -1,4 +1,4 @@
-<!-- delta-voice-entry.html — v14 — 2026-12-29 — added a small "v14" label next to the title so we can tell at a glance whether the browser is showing the latest copy or a cached old one -->
+<!-- delta-voice-entry.html — v15 — 2026-12-29 — merged in the Backup Now / auto-backup-every-10-rows / Restore feature from a separate Desktop copy of this file, so this one (with the continuous-listening mic fix) has it too -->
 <!--
   One-off personal tool: voice-dictate Delta Phenomenon turning-point rows
   (Point, Date) instead of typing them by hand while reading them off
@@ -292,11 +292,23 @@
     flex-wrap: wrap;
     margin-top: 14px;
   }
+  .restore-box {
+    width: 100%;
+    min-height: 90px;
+    background: var(--panel-light);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px;
+    font-family: Consolas, monospace;
+    font-size: 0.9em;
+    margin: 10px 0;
+  }
 </style>
 </head>
 <body>
 
-  <h1>Delta Turning Points — Voice Entry <span style="font-size:0.35em; opacity:0.5; font-weight:normal;">v14</span></h1>
+  <h1>Delta Turning Points — Voice Entry <span style="font-size:0.35em; opacity:0.5; font-weight:normal;">v15</span></h1>
   <p class="sub">
     Tap Listen, say "number &lt;point number&gt;, date &lt;the date&gt;" — pausing
     between them is fine — then tap the button again (it'll say "Stop") when
@@ -356,6 +368,17 @@
       <button class="btn-secondary" id="copyExportBtn">Copy to Clipboard</button>
       <button class="btn-secondary" id="downloadExportBtn">Download .txt</button>
     </div>
+    <div class="footer-actions" style="margin-top:10px;">
+      <button class="btn-secondary" id="backupNowBtn">Backup Now (.txt)</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="count-line"><strong>Restore</strong></div>
+    <p class="sub" style="margin:6px 0;">Choose a backup .txt, or paste "point, date" lines below, then Restore. Rows are added to the end of the current list — nothing already here gets replaced.</p>
+    <input type="file" id="restoreFile" accept=".txt,text/plain" />
+    <textarea id="restoreText" class="restore-box" placeholder="1, 01/30/2030&#10;2, 02/08/2030"></textarea>
+    <button class="btn-secondary" id="restoreBtn">Restore</button>
   </div>
 
 <script>
@@ -548,6 +571,10 @@
         }
       }
       rows.push(entry);
+      // v15: safety-net backup — an automatic .txt download every 10th row,
+      // so a lost or corrupted browser profile never costs more than a
+      // handful of rows. Separate from the manual Export/Import above.
+      if (rows.length % 10 === 0) backupFile();
     }
     saveRows(rows);
     renderTable();
@@ -638,16 +665,59 @@
     }
   });
 
-  downloadExportBtn.addEventListener('click', () => {
-    const blob = new Blob([exportOutput.value], { type: 'text/plain' });
+  function downloadText(text, name) {
+    const blob = new Blob([text], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'delta-turning-points.txt';
+    a.download = name;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  }
+
+  downloadExportBtn.addEventListener('click', () => {
+    downloadText(exportOutput.value, 'delta-turning-points.txt');
+  });
+
+  // ---- v15: automatic safety-net backup (every 10th row) + manual Backup Now ----
+  function backupFile() {
+    if (rows.length === 0) return;
+    downloadText(buildExportText(), 'delta-voice-backup-' + rows.length + '-rows.txt');
+  }
+
+  document.getElementById('backupNowBtn').addEventListener('click', () => {
+    if (rows.length === 0) { alert('No entries to back up yet.'); return; }
+    backupFile();
+  });
+
+  // ---- v15: restore — same "point, date" per-line format as a backup/export
+  // file, but always ADDS to the end of the current list rather than asking
+  // replace-or-append (Import, above, is the one that asks); this is meant
+  // as a quick safety-net recovery, not a routine data-move tool.
+  document.getElementById('restoreBtn').addEventListener('click', () => {
+    const box = document.getElementById('restoreText');
+    const fileInput = document.getElementById('restoreFile');
+    const doIt = (text) => {
+      const parsed = parseImportText(text);
+      rows = rows.concat(parsed);
+      saveRows(rows);
+      renderTable();
+      box.value = '';
+      fileInput.value = '';
+      alert('Restored ' + parsed.length + ' rows.');
+    };
+    if (fileInput.files && fileInput.files[0]) {
+      const reader = new FileReader();
+      reader.onload = () => doIt(String(reader.result || ''));
+      reader.onerror = () => alert('Could not read that file — try again.');
+      reader.readAsText(fileInput.files[0]);
+    } else if (box.value.trim()) {
+      doIt(box.value);
+    } else {
+      alert('Choose a backup .txt or paste lines first.');
+    }
   });
 
   // ---- speech recognition ----
