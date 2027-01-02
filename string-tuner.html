@@ -1,0 +1,602 @@
+<!-- string-tuner.html — v1 — 2027-01-02 — mic-based tuner for guitar & lap steel, multiple tunings -->
+<!--
+  Personal practice tool: pick a tuning (Standard Guitar or C6 Lap Steel
+  to start), then either let it auto-detect which string you're closest
+  to or tap a string to lock onto it, and play/pick that string. Works
+  like a chromatic tuner -- shows the note it hears and how many cents
+  sharp or flat you are from that string's target pitch.
+
+  Runs entirely in the browser: no account, no server, nothing installed.
+  Uses the standard Web Audio API for the microphone and an
+  autocorrelation-based pitch detector (the same engine as the harmonica
+  tuner/bend trainer).
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>String Tuner -- Guitar &amp; Lap Steel</title>
+<style>
+  :root {
+    --bg: #1b1e24;
+    --panel: #242832;
+    --panel-light: #2d323e;
+    --border: #3a4050;
+    --text: #e8eaf0;
+    --text-soft: #9aa2b4;
+    --accent: #4fc3a1;
+    --accent-dark: #3a9d80;
+    --warn: #e07a5f;
+    --warn-dark: #c4604a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 16px;
+    max-width: 760px;
+    margin: 0 auto;
+    font-size: 17px;
+  }
+  h1 {
+    font-size: 1.15em;
+    margin: 4px 0 2px;
+  }
+  .sub {
+    color: var(--text-soft);
+    font-size: 0.85em;
+    margin-bottom: 14px;
+    line-height: 1.4;
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .key-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+  }
+  .key-row label {
+    font-size: 0.95em;
+    color: var(--text-soft);
+  }
+  select {
+    font-size: 1.1em;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+  }
+  button {
+    font-size: 1em;
+    padding: 12px 20px;
+    border-radius: 10px;
+    border: none;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .btn-listen {
+    background: var(--accent);
+    color: #0c1210;
+    font-size: 1.15em;
+    padding: 16px 30px;
+  }
+  .btn-listen.active {
+    background: var(--warn);
+    color: #fff;
+  }
+  .auto-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 10px 0 2px;
+    font-size: 0.9em;
+    color: var(--text-soft);
+  }
+  .auto-row input {
+    width: 18px;
+    height: 18px;
+  }
+
+  .strings-grid {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .string-btn {
+    padding: 14px 4px;
+    font-size: 0.95em;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--panel-light);
+    color: var(--text);
+    cursor: pointer;
+    text-align: center;
+    line-height: 1.3;
+  }
+  .string-btn .string-num {
+    display: block;
+    font-size: 0.72em;
+    color: var(--text-soft);
+    margin-bottom: 3px;
+  }
+  .string-btn .string-note {
+    display: block;
+    font-weight: 700;
+    font-size: 1.2em;
+  }
+  .string-btn.selected {
+    background: var(--accent);
+    color: #0c1210;
+  }
+  .string-btn.selected .string-num { color: #0c1210; opacity: 0.75; }
+  .string-btn.auto-match {
+    border: 2px solid var(--accent);
+  }
+
+  .target-line {
+    font-size: 1.1em;
+    margin: 4px 0 14px;
+    color: var(--text-soft);
+  }
+  .target-line strong { color: var(--text); }
+
+  .meter-panel {
+    text-align: center;
+  }
+  .heard-note {
+    font-size: 2.6em;
+    font-weight: 700;
+    margin: 4px 0;
+  }
+  .heard-note.flat { color: var(--warn); }
+  .heard-note.sharp { color: #5b9bd5; }
+  .heard-note.in-tune { color: var(--accent); }
+  .heard-note.silent { color: var(--text-soft); }
+  .cents-label {
+    font-size: 1em;
+    color: var(--text-soft);
+    margin-bottom: 10px;
+  }
+  .meter-track {
+    position: relative;
+    height: 14px;
+    background: var(--panel-light);
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    margin: 10px 0 4px;
+    overflow: hidden;
+  }
+  .meter-center-line {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--border);
+  }
+  .meter-fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 6px;
+    border-radius: 3px;
+    background: var(--text-soft);
+    transition: left 0.05s linear, background 0.1s linear;
+  }
+  .meter-fill.in-tune { background: var(--accent); }
+  .meter-fill.close { background: #c9c04f; }
+  .meter-scale {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.72em;
+    color: var(--text-soft);
+  }
+
+  .unsupported {
+    background: var(--warn-dark);
+    color: #fff;
+    padding: 14px 18px;
+    border-radius: 10px;
+    margin-bottom: 18px;
+  }
+  .status-line {
+    text-align: center;
+    color: var(--text-soft);
+    font-size: 0.9em;
+    margin-top: 8px;
+  }
+</style>
+</head>
+<body>
+
+  <h1>String Tuner -- Guitar &amp; Lap Steel</h1>
+  <p class="sub">
+    Pick a tuning, then tap Listen and play a string. Leave "Auto-detect
+    string" on and it'll figure out which string you're closest to and
+    show you how far sharp or flat you are -- or tap a string yourself to
+    lock onto just that one.
+  </p>
+
+  <div id="unsupportedBanner" class="unsupported" style="display:none;">
+    This browser doesn't support microphone-based pitch detection (Web
+    Audio API). Please try Chrome, Edge, or Safari on your phone or
+    desktop instead.
+  </div>
+
+  <div class="panel">
+    <div class="key-row">
+      <label for="tuningSelect">Tuning:</label>
+      <select id="tuningSelect"></select>
+      <button class="btn-listen" id="listenBtn">🎤 Listen</button>
+    </div>
+
+    <div class="strings-grid" id="stringsGrid"></div>
+
+    <div class="auto-row">
+      <input type="checkbox" id="autoCheck" checked />
+      <label for="autoCheck">Auto-detect string (uncheck to lock onto just the tapped string)</label>
+    </div>
+  </div>
+
+  <div class="panel meter-panel">
+    <div class="target-line" id="targetLine">Tap a string above, or just play one with Auto-detect on.</div>
+
+    <div class="heard-note silent" id="heardNote">—</div>
+    <div class="cents-label" id="centsLabel">Not listening yet</div>
+
+    <div class="meter-track">
+      <div class="meter-center-line"></div>
+      <div class="meter-fill" id="meterFill" style="left:50%;"></div>
+    </div>
+    <div class="meter-scale">
+      <span>-50¢ flat</span>
+      <span>in tune</span>
+      <span>+50¢ sharp</span>
+    </div>
+
+    <div class="status-line" id="statusLine"></div>
+  </div>
+
+<script>
+(function () {
+  // ---- note / frequency utilities ----
+  const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+  function midiToFreq(midi) {
+    return 440 * Math.pow(2, (midi - 69) / 12);
+  }
+  function freqToMidiFloat(freq) {
+    return 69 + 12 * Math.log2(freq / 440);
+  }
+  function noteName(midi) {
+    const n = Math.round(midi);
+    const name = NOTE_NAMES[((n % 12) + 12) % 12];
+    const octave = Math.floor(n / 12) - 1;
+    return name + octave;
+  }
+  // midi for a given note name + octave, e.g. noteMidi('E', 2)
+  function noteMidi(name, octave) {
+    return NOTE_NAMES.indexOf(name) + (octave + 1) * 12;
+  }
+
+  // ---- tunings. Each string entry is { label, midi }, ordered low (string
+  // 6, thickest) to high (string 1, thinnest) to match how guitarists and
+  // lap steel players normally talk about strings. Add more tunings here
+  // by following the same shape. ----
+  const TUNINGS = [
+    {
+      label: 'Standard Guitar (E A D G B E)',
+      strings: [
+        { label: 'E', midi: noteMidi('E', 2) }, // string 6 (low E)
+        { label: 'A', midi: noteMidi('A', 2) }, // string 5
+        { label: 'D', midi: noteMidi('D', 3) }, // string 4
+        { label: 'G', midi: noteMidi('G', 3) }, // string 3
+        { label: 'B', midi: noteMidi('B', 3) }, // string 2
+        { label: 'E', midi: noteMidi('E', 4) }  // string 1 (high E)
+      ]
+    },
+    {
+      label: 'C6 Lap Steel (C E G A C E)',
+      strings: [
+        { label: 'C', midi: noteMidi('C', 3) }, // string 6 (low C)
+        { label: 'E', midi: noteMidi('E', 3) }, // string 5
+        { label: 'G', midi: noteMidi('G', 3) }, // string 4
+        { label: 'A', midi: noteMidi('A', 3) }, // string 3
+        { label: 'C', midi: noteMidi('C', 4) }, // string 2
+        { label: 'E', midi: noteMidi('E', 4) }  // string 1 (high E)
+      ]
+    }
+  ];
+
+  const tuningSelect = document.getElementById('tuningSelect');
+  TUNINGS.forEach((t, i) => {
+    const opt = document.createElement('option');
+    opt.value = i;
+    opt.textContent = t.label;
+    tuningSelect.appendChild(opt);
+  });
+
+  let currentTuning = TUNINGS[0];
+  let target = null; // { stringIndex, midi } or null (auto mode, nothing locked yet)
+  let locked = false; // true once the player has tapped a specific string
+
+  const stringsGrid = document.getElementById('stringsGrid');
+  const targetLine = document.getElementById('targetLine');
+  const autoCheck = document.getElementById('autoCheck');
+
+  function renderStrings() {
+    stringsGrid.innerHTML = '';
+    // Strings array is low-to-high (index 0 = string 6); display left-to-
+    // right as string 6 -> string 1, the usual order for talking through
+    // a tuning out loud.
+    currentTuning.strings.forEach((s, idx) => {
+      const stringNum = currentTuning.strings.length - idx;
+      const btn = document.createElement('div');
+      btn.className = 'string-btn';
+      btn.dataset.idx = idx;
+      btn.innerHTML = '<span class="string-num">String ' + stringNum + '</span>' +
+        '<span class="string-note">' + noteName(s.midi) + '</span>';
+      btn.addEventListener('click', () => selectTarget(idx));
+      stringsGrid.appendChild(btn);
+    });
+  }
+
+  function selectTarget(idx) {
+    const s = currentTuning.strings[idx];
+    target = { stringIndex: idx, midi: s.midi };
+    locked = true;
+    autoCheck.checked = false;
+    updateSelectedHighlight();
+    const stringNum = currentTuning.strings.length - idx;
+    targetLine.innerHTML = 'Target: String <strong>' + stringNum + '</strong> — <strong>' +
+      noteName(s.midi) + '</strong> (' + midiToFreq(s.midi).toFixed(1) + ' Hz)';
+  }
+
+  function updateSelectedHighlight() {
+    stringsGrid.querySelectorAll('.string-btn').forEach(btn => {
+      const isSel = target && parseInt(btn.dataset.idx, 10) === target.stringIndex;
+      btn.classList.toggle('selected', !!isSel);
+      btn.classList.remove('auto-match');
+    });
+  }
+
+  autoCheck.addEventListener('change', () => {
+    if (autoCheck.checked) {
+      locked = false;
+      target = null;
+      targetLine.textContent = 'Auto-detect on — play any string and it\'ll find the closest match.';
+      updateSelectedHighlight();
+    }
+  });
+
+  tuningSelect.addEventListener('change', () => {
+    currentTuning = TUNINGS[parseInt(tuningSelect.value, 10)];
+    target = null;
+    locked = false;
+    autoCheck.checked = true;
+    targetLine.textContent = 'Tap a string above, or just play one with Auto-detect on.';
+    renderStrings();
+  });
+
+  renderStrings();
+
+  // ---- pitch detection (same autocorrelation engine as the harmonica
+  // tuner/bend trainer) ----
+  const listenBtn = document.getElementById('listenBtn');
+  const heardNote = document.getElementById('heardNote');
+  const centsLabel = document.getElementById('centsLabel');
+  const meterFill = document.getElementById('meterFill');
+  const statusLine = document.getElementById('statusLine');
+
+  const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+  let audioCtx = null;
+  let analyser = null;
+  let micStream = null;
+  let rafId = null;
+  let buf = null;
+
+  if (!AudioContextCtor || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    document.getElementById('unsupportedBanner').style.display = 'block';
+    listenBtn.disabled = true;
+  }
+
+  listenBtn.addEventListener('click', async () => {
+    if (audioCtx) {
+      stopListening();
+      return;
+    }
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    } catch (e) {
+      statusLine.textContent = 'Microphone access was denied or unavailable.';
+      return;
+    }
+    audioCtx = new AudioContextCtor();
+    const source = audioCtx.createMediaStreamSource(micStream);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 4096;
+    buf = new Float32Array(analyser.fftSize);
+    source.connect(analyser);
+
+    listenBtn.textContent = '⏹ Stop';
+    listenBtn.classList.add('active');
+    statusLine.textContent = 'Listening...';
+    loop();
+  });
+
+  function stopListening() {
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = null;
+    if (micStream) micStream.getTracks().forEach(t => t.stop());
+    if (audioCtx) audioCtx.close();
+    audioCtx = null;
+    analyser = null;
+    micStream = null;
+    listenBtn.textContent = '🎤 Listen';
+    listenBtn.classList.remove('active');
+    statusLine.textContent = '';
+    heardNote.textContent = '—';
+    heardNote.className = 'heard-note silent';
+    centsLabel.textContent = 'Not listening';
+    meterFill.style.left = '50%';
+    meterFill.className = 'meter-fill';
+    stringsGrid.querySelectorAll('.string-btn').forEach(btn => btn.classList.remove('auto-match'));
+  }
+
+  // Autocorrelation-based pitch detector (ACF2+ style): finds the
+  // fundamental period in the time-domain signal, with a quiet-signal
+  // gate so noise / silence doesn't get reported as a note.
+  function detectPitch(buffer, sampleRate) {
+    const SIZE = buffer.length;
+    let rms = 0;
+    for (let i = 0; i < SIZE; i++) rms += buffer[i] * buffer[i];
+    rms = Math.sqrt(rms / SIZE);
+    if (rms < 0.01) return -1; // too quiet
+
+    let r1 = 0, r2 = SIZE - 1;
+    const thres = 0.2;
+    for (let i = 0; i < SIZE / 2; i++) { if (Math.abs(buffer[i]) < thres) { r1 = i; break; } }
+    for (let i = 1; i < SIZE / 2; i++) { if (Math.abs(buffer[SIZE - i]) < thres) { r2 = SIZE - i; break; } }
+
+    const trimmed = buffer.slice(r1, r2);
+    const n = trimmed.length;
+    const c = new Array(n).fill(0);
+    for (let lag = 0; lag < n; lag++) {
+      for (let i = 0; i < n - lag; i++) {
+        c[lag] += trimmed[i] * trimmed[i + lag];
+      }
+    }
+    let d = 0;
+    while (d < n - 1 && c[d] > c[d + 1]) d++;
+
+    // Only search lags corresponding to a plausible musical pitch
+    // (roughly 55 Hz - 2000 Hz), so a long, low-frequency lag can't
+    // out-score the real fundamental.
+    const minLag = Math.max(d, Math.floor(sampleRate / 2000));
+    const maxLag = Math.min(n - 1, Math.ceil(sampleRate / 55));
+
+    let maxVal = -1, maxPos = -1;
+    for (let i = minLag; i <= maxLag; i++) {
+      if (c[i] > maxVal) { maxVal = c[i]; maxPos = i; }
+    }
+    if (maxPos <= 0) return -1;
+
+    // Guitar/lap-steel tones are harmonic-rich, so a peak at a longer lag
+    // (lower frequency -- often an octave or a fourth/fifth down) can
+    // score higher than the true fundamental's peak. Correct for that by
+    // walking back to the FIRST earlier peak that's still nearly as
+    // strong -- i.e. prefer the shortest period that's clearly a real
+    // match, not whichever lag happens to score highest overall.
+    const strongEnough = maxVal * 0.9;
+    let T0 = maxPos;
+    for (let i = minLag; i < maxPos; i++) {
+      if (c[i] >= strongEnough && c[i] >= c[i - 1] && c[i] >= (c[i + 1] || 0)) {
+        T0 = i;
+        break;
+      }
+    }
+    if (T0 <= 0) return -1;
+
+    // parabolic interpolation around the peak for sub-sample precision
+    const x1 = c[T0 - 1] || c[T0];
+    const x2 = c[T0];
+    const x3 = c[T0 + 1] || c[T0];
+    const a = (x1 + x3 - 2 * x2) / 2;
+    const b = (x3 - x1) / 2;
+    if (a) T0 = T0 - b / (2 * a);
+
+    if (T0 <= 0) return -1;
+    return sampleRate / T0;
+  }
+
+  function loop() {
+    rafId = requestAnimationFrame(loop);
+    if (!analyser) return;
+    analyser.getFloatTimeDomainData(buf);
+    const freq = detectPitch(buf, audioCtx.sampleRate);
+
+    if (freq < 0 || freq < 60 || freq > 3000) {
+      heardNote.textContent = '—';
+      heardNote.className = 'heard-note silent';
+      centsLabel.textContent = 'Play a string...';
+      meterFill.style.left = '50%';
+      meterFill.className = 'meter-fill';
+      stringsGrid.querySelectorAll('.string-btn').forEach(btn => btn.classList.remove('auto-match'));
+      return;
+    }
+
+    const midiFloat = freqToMidiFloat(freq);
+    const nearestMidi = Math.round(midiFloat);
+    heardNote.textContent = noteName(nearestMidi);
+
+    // In auto mode (not locked to a tapped string), find whichever
+    // string in the current tuning is closest to what's being heard.
+    let effectiveTarget = target;
+    if (!locked) {
+      let bestIdx = -1, bestDist = Infinity;
+      currentTuning.strings.forEach((s, idx) => {
+        const dist = Math.abs(midiFloat - s.midi);
+        if (dist < bestDist) { bestDist = dist; bestIdx = idx; }
+      });
+      if (bestIdx >= 0) {
+        effectiveTarget = { stringIndex: bestIdx, midi: currentTuning.strings[bestIdx].midi };
+        stringsGrid.querySelectorAll('.string-btn').forEach(btn => {
+          btn.classList.toggle('auto-match', parseInt(btn.dataset.idx, 10) === bestIdx);
+        });
+        const stringNum = currentTuning.strings.length - bestIdx;
+        targetLine.innerHTML = 'Closest match: String <strong>' + stringNum + '</strong> — <strong>' +
+          noteName(effectiveTarget.midi) + '</strong> (' + midiToFreq(effectiveTarget.midi).toFixed(1) + ' Hz)';
+      }
+    }
+
+    if (effectiveTarget) {
+      const centsFromTarget = (midiFloat - effectiveTarget.midi) * 100;
+      const clamped = Math.max(-50, Math.min(50, centsFromTarget));
+      const pct = 50 + clamped;
+      meterFill.style.left = pct + '%';
+
+      const absC = Math.abs(centsFromTarget);
+      if (absC < 8) {
+        heardNote.className = 'heard-note in-tune';
+        meterFill.className = 'meter-fill in-tune';
+        centsLabel.textContent = 'In tune!';
+      } else if (absC < 25) {
+        meterFill.className = 'meter-fill close';
+        heardNote.className = centsFromTarget < 0 ? 'heard-note flat' : 'heard-note sharp';
+        centsLabel.textContent = (centsFromTarget < 0 ? Math.round(absC) + '¢ flat' : Math.round(absC) + '¢ sharp');
+      } else if (absC < 60) {
+        meterFill.className = 'meter-fill';
+        heardNote.className = centsFromTarget < 0 ? 'heard-note flat' : 'heard-note sharp';
+        centsLabel.textContent = (centsFromTarget < 0 ? Math.round(absC) + '¢ flat' : Math.round(absC) + '¢ sharp');
+      } else {
+        // More than ~60 cents off means you're not even close to the
+        // target string anymore -- show it as whole semitones instead of
+        // a big, confusing cents number.
+        meterFill.className = 'meter-fill';
+        heardNote.className = centsFromTarget < 0 ? 'heard-note flat' : 'heard-note sharp';
+        const semis = Math.round(absC / 100);
+        centsLabel.textContent = semis + (semis === 1 ? ' semitone ' : ' semitones ') +
+          (centsFromTarget < 0 ? 'flat' : 'sharp') + ' - that\'s a different string/note';
+      }
+    } else {
+      meterFill.style.left = '50%';
+      meterFill.className = 'meter-fill';
+      centsLabel.textContent = 'Play a string...';
+    }
+  }
+})();
+</script>
+
+</body>
+</html>
